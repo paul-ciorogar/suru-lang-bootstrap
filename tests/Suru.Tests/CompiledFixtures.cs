@@ -10,6 +10,12 @@ namespace Suru.Tests;
 /// </summary>
 public sealed record FixtureTestRun(TestResult Result, string Source, string SourceAfterRerun);
 
+/// <summary>
+/// A fixture put through <c>suru test</c> where the run itself failed, with the source as that
+/// run left it — which, for a run that failed, should be exactly as it was.
+/// </summary>
+public sealed record FailedTestRun(IReadOnlyList<string> Errors, string Source);
+
 [CollectionDefinition("Integration")]
 public class IntegrationCollection : ICollectionFixture<CompiledFixtures> { }
 
@@ -21,6 +27,7 @@ public sealed class CompiledFixtures : IDisposable
     private readonly ConcurrentDictionary<string, string> _executables = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _errors = new();
     private readonly ConcurrentDictionary<string, FixtureTestRun> _testRuns = new();
+    private readonly ConcurrentDictionary<string, FailedTestRun> _failedTestRuns = new();
 
     public string GetExecutable(string name)
         => _executables.GetOrAdd(name, Compile);
@@ -36,6 +43,12 @@ public sealed class CompiledFixtures : IDisposable
     /// </summary>
     public FixtureTestRun GetTestRun(string name)
         => _testRuns.GetOrAdd(name, RunTests);
+
+    /// <summary>
+    /// Runs a fixture in test mode under the given deadlines, expecting the run to fail.
+    /// </summary>
+    public FailedTestRun GetFailedTestRun(string name, TestOptions options)
+        => _failedTestRuns.GetOrAdd(name, n => RunTestsExpectingFailure(n, options));
 
     public void Dispose()
     {
@@ -90,6 +103,22 @@ public sealed class CompiledFixtures : IDisposable
         _ = compiler.Test(buildDir);
 
         return new FixtureTestRun(result, annotated, File.ReadAllText(sourcePath));
+    }
+
+    private FailedTestRun RunTestsExpectingFailure(string name, TestOptions options)
+    {
+        var buildDir = Path.Combine(_buildRoot, name + "-test");
+        Directory.CreateDirectory(buildDir);
+
+        var sourcePath = Path.Combine(buildDir, "main.suru");
+        File.Copy(FixturePath(name), sourcePath);
+
+        var result = new SuruCompiler(sourcePath).Test(buildDir, options);
+        if (result.Errors.Count == 0)
+            throw new InvalidOperationException(
+                $"Fixture '{name}' was expected to fail its test run, but the run succeeded.");
+
+        return new FailedTestRun(result.Errors, File.ReadAllText(sourcePath));
     }
 
     /// <summary>Locates a fixture's source, for tests that drive the compiler themselves.</summary>

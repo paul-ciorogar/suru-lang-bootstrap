@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — the run deadline is tested
+- **A `hang` fixture tests `--timeout` for the first time.** `fn main` sends one `#view` and then loops forever in `while true { }`. The new `TestChannelTests` runs it under a 200 ms deadline and checks two things: the error is the whole run-deadline sentence, and the fixture's copy is left byte-identical, even though the `#view`'s frame arrived before the kill. `CompiledFixtures.GetFailedTestRun(name, options)` is the helper for a test run that is expected to fail. It runs once, under the given deadlines, and returns the errors and the source as the run left it
+
 ### Removed — finished design records
 - **`doc/RD/todo_functions.md` and `doc/RD/main_program_plan.md` are gone.** Every task in both was done, and what they decided is now in the user docs (`doc/functions.md`, `doc/program-structure.md`, `doc/bindings.md`), in `doc/architecture.md`, and in the code's own comments (the scope barrier in `ScopeStack.cs`). The one decision recorded only in a plan, what constant expressions would need, moved to `doc/bindings.md`'s "Not yet supported". `doc/RD/` now holds only the live test record, `todo_test.md`, and the FFI research note, `rd_ffi.md`
 

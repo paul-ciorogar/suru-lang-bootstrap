@@ -1,0 +1,8 @@
+// A program that never ends, so the harness is the one that has to stop it. The '#view' runs
+// and sends its frame before the loop: a frame arrived, and the source is still left unwritten.
+
+fn main() void {
+  let x i64: 1
+  #view x:
+  while true { }
+}

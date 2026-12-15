@@ -15,7 +15,7 @@ below lands, those are where its behaviour gets written down.
 | Part | State | Section |
 |---|---|---|
 | `#mock` / `#view` / `#assert`, test mode, annotation | built | [The directives](#the-directives) |
-| Records over a unix socket, framed protocol, crash vs `undefined` | built, 3 items left | [Phase A](#phase-a--one-shot-over-the-socket) |
+| Records over a unix socket, framed protocol, crash vs `undefined` | built, 2 items left | [Phase A](#phase-a--one-shot-over-the-socket) |
 | `#mock f()`: mocking a function call | decided, not built | [Phase C](#phase-c--mocking-a-function-call) |
 | Tests on functions, `undefined` as a value, the spec file | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
@@ -333,11 +333,14 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 - [x] **Prove the seams held** *(~1.5h)* — `TestModeTests` and the `directives` fixture passed
       with no edits on the new transport.
 
-- [ ] **A hang fixture in Suru** *(~0.5h)* — split out of the item below because it no longer
+- [x] **A hang fixture in Suru** *(~0.5h)* — split out of the item below because it no longer
       needs C. `while` landed, so `fn main() void { while true { } }` never ends.
-      `tests/fixtures/hang/main.suru` with one `#view` before the loop, run through
-      `GetTestRun` with a short `--timeout`. *Done when:* the run-deadline sentence of
-      `TestChannelException` is asserted whole, and the fixture's copy is unwritten.
+      `tests/fixtures/hang/main.suru` with one `#view` before the loop. *Done:*
+      [TestChannelTests](tests/Suru.Tests/Compiler/Testing/TestChannelTests.cs) runs it under a
+      200 ms `--timeout` through `CompiledFixtures.GetFailedTestRun`, not `GetTestRun`, which
+      expects a run that succeeds. It asserts the run-deadline sentence whole and checks that the
+      copy is byte-identical to the fixture. The C children below add their cases to the same
+      class.
 
 - [ ] **C children for the failures Suru cannot produce** *(~2h)* — nothing in the language
       exits mid-run (divide by zero traps on x86 and yields 0 on ARM64, so a fixture built on it
@@ -1149,8 +1152,8 @@ Work items:
 
 ---
 
-**Phase A: 19 items, ~27 h** — 16 done. Left: the hang fixture (now writable in Suru), the C
-children for the failures Suru cannot produce, and `doc/testing.md`'s account of timeouts.
+**Phase A: 19 items, ~27 h** — 17 done. Left: the C children for the failures Suru cannot
+produce, and `doc/testing.md`'s account of timeouts.
 **Phase C: 5 items, ~7.5 h.** Lexical, one mock per call, decided. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
 **Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked
