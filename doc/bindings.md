@@ -137,8 +137,8 @@ fn main() void {
 error: hello.suru(2,13): unknown type 'int'
 ```
 
-`void` is not among them — it is the type of a `printLn` call, not something a program
-can write down.
+`void` is a type, but only a function's [return type](functions.md#declaring): a `let`
+written `void` reports `nothing can be bound to 'void'`.
 
 A name can be bound only once in a scope. A binding inside a block may
 [shadow](blocks.md#shadowing) one further out, but not one of its own:
@@ -196,3 +196,8 @@ error: hello.suru(2,3): unknown variable 'count'
 
 Every binding inside a function is mutable: there is no immutable local, and a constant
 cannot be declared inside a function. There is no type inference — a `let` always writes its type out.
+
+A constant cannot be computed: `let area i64: 3 * 4` and a constant defined from another
+constant are both errors. Allowing either needs a compile-time evaluator whose arithmetic
+matches the program's exactly, wrapping `i64` included, and that reports an error wherever
+running the program would be undefined, such as dividing by zero.

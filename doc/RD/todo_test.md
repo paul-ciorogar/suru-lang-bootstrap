@@ -304,7 +304,7 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 
 - [x] **Declare and call the shim** *(~2h)* — test mode only. `run-started` and `run-finished`
       sit in the C `main` wrapper around `call void @suru.main()` (see
-      [main_program_plan.md](main_program_plan.md)). A test module's only `printf` call is
+      [architecture.md](../architecture.md)). A test module's only `printf` call is
       `printLn`'s; a production module declares none of the three shim functions.
 
 - [x] **Link the runtime on test builds** *(~1h)* — `Build` locates the shim and raises
