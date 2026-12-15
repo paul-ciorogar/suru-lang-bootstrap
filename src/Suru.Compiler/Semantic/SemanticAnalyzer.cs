@@ -38,10 +38,10 @@ public sealed class SemanticAnalyzer
     private readonly List<string> _errors = [];
 
     /// <summary>
-    /// Semantics needs nothing per scope beyond its kind — only codegen has a payload — hence
-    /// <see cref="NoScopeData"/>.
+    /// Each scope carries the function mocks written in it that no call has taken yet, so a mock
+    /// lives exactly as long as the block it is written in.
     /// </summary>
-    private readonly ScopeStack<Binding, NoScopeData> _scopes = new();
+    private readonly ScopeStack<Binding, PendingMocks> _scopes = new();
 
     /// <summary>
     /// The function a <c>return</c> is checked against. Saved and restored around each body,
@@ -158,10 +158,8 @@ public sealed class SemanticAnalyzer
                 // A mock is an assignment, down to the diagnostics it produces.
                 AnalyzeStore(mock.NamePosition, mock.Name, mock.Value);
                 break;
-            // TODO(Phase C, Analyze, doc/RD/todo_test.md): the real rules replace this. Until
-            // then a test build stops here, before codegen meets a node it cannot emit.
             case MockCallDirective mock:
-                Error(mock.Position, $"'#mock {mock.Name}()' is parsed but function mocks are not analyzed yet");
+                AnalyzeMockCall(mock);
                 break;
             case ViewDirective view:
                 AnalyzeView(view);
@@ -186,7 +184,7 @@ public sealed class SemanticAnalyzer
     /// </summary>
     private void AnalyzeScope(BlockStatement block, FunctionDeclaration? declaration = null)
     {
-        _scopes.EnterNew(block.Kind);
+        _scopes.EnterNew(block.Kind, new PendingMocks());
 
         if (declaration is not null)
             foreach (var parameter in declaration.Parameters)
@@ -197,6 +195,11 @@ public sealed class SemanticAnalyzer
 
         foreach (var statement in block.Statements)
             AnalyzeStatement(statement);
+
+        // A mock left over could only have been meant for a call it cannot reach.
+        foreach (var mock in _scopes.Current.Remaining)
+            Error(mock.Position,
+                $"'#mock {mock.Name}()' covers no call; nothing below it in this block calls '{mock.Name}'");
 
         _scopes.Exit();
     }
@@ -493,6 +496,101 @@ public sealed class SemanticAnalyzer
                 $"cannot assign a value of type '{valueType}' to '{name}' of type '{declared}'");
     }
 
+    /// <summary>
+    /// <c>#mock f()</c>: checked here and left pending in its scope for the next call to
+    /// <c>f</c> to take (see <see cref="TakeMock"/>).
+    /// <para>
+    /// The value is analyzed first, before the mock is pending, so a call to <c>f</c> inside its
+    /// own mock's value is not covered by it. A mock whose name is not a mockable function is not
+    /// left pending: there is no call it could cover. One whose kind or value is wrong still is,
+    /// so the call it was meant for does not also report it as covering nothing.
+    /// </para>
+    /// </summary>
+    private void AnalyzeMockCall(MockCallDirective mock)
+    {
+        var valueType = mock.Value is null ? null : AnalyzeExpression(mock.Value);
+
+        if (mock.Name == PrintLn)
+        {
+            Error(mock.NamePosition, $"'{PrintLn}' is a builtin and cannot be mocked");
+            return;
+        }
+
+        if (mock.Name == Main)
+        {
+            Error(mock.NamePosition, $"'{Main}' cannot be mocked");
+            return;
+        }
+
+        switch (_scopes.LookupFunction(mock.Name))
+        {
+            case Ok<Binding, Unbound>(FunctionBinding function):
+                CheckMockAgainst(function.Signature, mock, valueType);
+                _scopes.Current.Add(function, mock);
+                return;
+
+            case Ok<Binding, Unbound>(VariableBinding):
+                Error(mock.NamePosition,
+                    $"'{mock.Name}' is a variable; '#mock {mock.Name}' without '()' mocks it");
+                return;
+
+            case Ok<Binding, Unbound>:
+                Error(mock.NamePosition, $"'{mock.Name}' is not a function");
+                return;
+
+            default:
+                Error(mock.NamePosition, $"unknown function '{mock.Name}'");
+                return;
+        }
+    }
+
+    /// <summary>
+    /// A mock stands in for a call, so what it yields must be what the call would: a value of the
+    /// return type, or nothing at all for a <c>void</c> function, which is what <c>skip</c> is
+    /// for. <c>pass</c> runs the function itself and fits any of them.
+    /// </summary>
+    private void CheckMockAgainst(FunctionSignature signature, MockCallDirective mock, SuruType? valueType)
+    {
+        // A return type that did not resolve already reported itself.
+        if (signature.ReturnType is not { } returnType)
+            return;
+
+        switch (mock.Kind)
+        {
+            case MockKind.Value when returnType == SuruType.Void:
+                Error(mock.Position,
+                    $"'{mock.Name}' returns nothing; '#mock {mock.Name}() skip' mocks a void function");
+                break;
+
+            // A null type means the value already reported its own error.
+            case MockKind.Value when valueType is not null && valueType != returnType:
+                Error(mock.Value!.Position,
+                    $"cannot mock '{mock.Name}' of return type '{returnType}' "
+                    + $"with a value of type '{valueType}'");
+                break;
+
+            case MockKind.Skip when returnType != SuruType.Void:
+                Error(mock.Position,
+                    $"'#mock {mock.Name}() skip' is for a void function; "
+                    + $"'{mock.Name}' returns '{returnType}', so give it a value");
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The mock covering a call to <paramref name="function"/>, if one is pending: the oldest from
+    /// the innermost scope that holds one. The walk stops at the function's own scope, so a mock
+    /// never covers a call written in a nested <c>fn</c> body.
+    /// </summary>
+    private MockCallDirective? TakeMock(FunctionBinding function)
+    {
+        foreach (var pending in _scopes.WithinFunction())
+            if (pending.TryTake(function, out var mock))
+                return mock;
+
+        return null;
+    }
+
     /// <summary>A view prints its subject, so it accepts exactly what <c>printLn</c> does.</summary>
     private void AnalyzeView(ViewDirective view)
     {
@@ -674,6 +772,10 @@ public sealed class SemanticAnalyzer
             Error(call.Position, $"'{call.Name}' is not a function");
             return null;
         }
+
+        // After the arguments, so in 'f(f())' the inner call takes the first mock, and before the
+        // arity check, so a call with the wrong arguments does not also leave its mock uncovered.
+        call.Mock = TakeMock(function);
 
         var signature = function.Signature;
         if (call.Args.Count != signature.Parameters.Count)

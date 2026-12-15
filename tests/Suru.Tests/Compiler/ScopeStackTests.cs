@@ -282,4 +282,26 @@ public class ScopeStackTests
 
         Assert.Equal(Found(Fn(1)), scopes.LookupVariable("f"));
     }
+
+    [Fact]
+    public void CurrentIsTheInnermostScopesData()
+    {
+        var scopes = new ScopeStack<Entry, string>();
+        scopes.EnterNew(ScopeKind.Function, "body");
+        scopes.EnterNew(ScopeKind.Plain, "block");
+
+        Assert.Equal("block", scopes.Current);
+    }
+
+    [Fact]
+    public void WithinFunctionWalksOutwardAndStopsAfterTheFunctionScope()
+    {
+        var scopes = new ScopeStack<Entry, string>();
+        scopes.EnterNew(ScopeKind.Function, "outer");
+        scopes.EnterNew(ScopeKind.Function, "body");
+        scopes.EnterNew(ScopeKind.Loop, "loop");
+        scopes.EnterNew(ScopeKind.Branch, "arm");
+
+        Assert.Equal(["arm", "loop", "body"], scopes.WithinFunction());
+    }
 }

@@ -178,6 +178,11 @@ public sealed partial class CodeGenerator
                     // A mock is an assignment; only the lexer's build mode makes it test-only.
                     _builder.BuildStore(EmitExpr(mock.Value), _generator.Variable(mock.Name).Slot);
                     break;
+                // TODO(Phase C, Codegen, doc/RD/todo_test.md): emit the mock and the calls it
+                // covers. Thrown here, at the mock, because each call it covers would otherwise
+                // be emitted as an ordinary call.
+                case MockCallDirective:
+                    throw new CodegenException("function mocks are not emitted yet");
                 case ViewDirective view:
                     EmitView(view);
                     break;

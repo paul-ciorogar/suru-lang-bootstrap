@@ -481,7 +481,7 @@ Three forms, each a single line like every other directive:
       `'#mock f()' is parsed but function mocks are not analyzed yet`, pinned by
       `DirectiveTests.AFunctionMockIsNotAnalyzedYet`, which the Analyze item replaces.
 
-- [ ] **Analyze** *(~2h)* — the name must resolve through `LookupFunction` to a `FunctionBinding`.
+- [x] **Analyze** *(~2h)* — the name must resolve through `LookupFunction` to a `FunctionBinding`.
       The diagnostics, each asserted whole in `SemanticTests`:
       - `unknown function 'f'` (the same wording as a call)
       - `'x' is a variable; '#mock x' without '()' mocks it`
@@ -500,6 +500,16 @@ Three forms, each a single line like every other directive:
       arguments have been analyzed. Each `CallExpression` records what it resolved to (a value
       mock, a `skip`, a `pass`, or uncovered), so codegen does not repeat the lookup. A scope that exits with a
       mock still pending raises "covers no call".
+
+      *Done:* each analyzer scope carries a `PendingMocks`, and a call reaches the scopes of its
+      own function through `ScopeStack.WithinFunction`. A mock is keyed by the `FunctionBinding`
+      it resolved to, not by name, so a nested `fn f` shadowing the mocked `f` does not take it.
+      A covered call records its mock in `CallExpression.Mock`, shown in the typed dump as
+      `<- #mock (3,3) value`. A constant named with `()` reads `'x' is not a function`, the
+      wording a call uses, since the list above has none for it. A mock whose kind or value is
+      wrong is still left pending, so its call does not also report "covers no call". The cases
+      are in `MockCallSemanticTests`. Until the Codegen item lands, codegen throws
+      `function mocks are not emitted yet` at the mock.
 
 - [ ] **Codegen** *(~1.5h)* — test mode only, since production never lexes the line. A
       `: <expr>` mock is emitted at its line as an `alloca` in `entry` plus a `store` of the

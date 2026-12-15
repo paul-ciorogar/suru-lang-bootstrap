@@ -94,7 +94,7 @@ public static class AstPrinter
                 break;
             case MockCallDirective mock:
                 AppendNode(output, depth, "MockCallDirective", mock.Position,
-                    $"{mock.Name}() {mock.Kind.ToString().ToLowerInvariant()}");
+                    $"{mock.Name}() {MockKindText(mock.Kind)}");
                 if (mock.Value is not null)
                     AppendExpression(output, mock.Value, depth + 1, withTypes);
                 break;
@@ -129,6 +129,9 @@ public static class AstPrinter
                 AppendNode(output, depth, "FloatLiteral", literal.Position, Text(literal.Value), type);
                 break;
             case CallExpression call:
+                // Only with types: which mock covers a call is decided by the analyzer.
+                if (withTypes && call.Mock is { } mock)
+                    type += $" <- #mock {mock.Position} {MockKindText(mock.Kind)}";
                 AppendNode(output, depth, "CallExpression", call.Position, call.Name, type);
                 foreach (var argument in call.Args)
                     AppendExpression(output, argument, depth + 1, withTypes);
@@ -162,6 +165,8 @@ public static class AstPrinter
 
     private static string TypeSuffix(SuruType? type, bool withTypes) =>
         withTypes ? $" : {type?.ToString() ?? "?"}" : "";
+
+    private static string MockKindText(MockKind kind) => kind.ToString().ToLowerInvariant();
 
     private static string Text(long value) => value.ToString(CultureInfo.InvariantCulture);
 

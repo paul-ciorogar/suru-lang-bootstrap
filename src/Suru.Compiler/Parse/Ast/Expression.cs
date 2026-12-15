@@ -28,6 +28,12 @@ public sealed class CallExpression(SourcePosition position, string name, IReadOn
 {
     public string Name { get; } = name;
     public IReadOnlyList<Expression> Args { get; } = args;
+
+    /// <summary>
+    /// The function mock covering this call, filled in by the semantic analyzer so codegen does
+    /// not repeat the lookup. Null when no mock covers it, and always in a production build.
+    /// </summary>
+    public MockCallDirective? Mock { get; internal set; }
 }
 
 /// <summary>A use of a name bound by a <see cref="LetStatement"/>.</summary>

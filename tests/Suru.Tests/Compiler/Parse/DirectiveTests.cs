@@ -410,23 +410,6 @@ public class DirectiveTests
     // Semantic diagnostics.
 
     [Fact]
-    public void AFunctionMockIsNotAnalyzedYet()
-    {
-        // Stands in until Phase C's Analyze item replaces it with the real resolution rules.
-        Assert.Equal(
-            $"{Source.Path}(3,3): '#mock f()' is parsed but function mocks are not analyzed yet",
-            Assert.Single(Source.Analyze(
-                """
-                fn f() i64 { return 1 }
-                fn main() void {
-                  #mock f(): 5
-                  printLn(f())
-                }
-                """,
-                BuildMode.Test)));
-    }
-
-    [Fact]
     public void MockReportsAnUnknownVariable()
     {
         Assert.Equal(

@@ -122,6 +122,26 @@ public sealed class ScopeStack<TEntry, TScope> where TEntry : IScopeEntry
 
     public void Declare(string name, TEntry value) => _scopes[^1].Names[name] = value;
 
+    /// <summary>The innermost scope's data.</summary>
+    public TScope Current => _scopes[^1].Data;
+
+    /// <summary>
+    /// The data of every scope inside the current function, innermost first, its
+    /// <see cref="ScopeKind.Function"/> scope included. Stops there for the same reason as
+    /// <see cref="TryFindEnclosing"/>: what a function's scopes hold is not visible from a body
+    /// nested inside it.
+    /// </summary>
+    public IEnumerable<TScope> WithinFunction()
+    {
+        for (int i = _scopes.Count - 1; i >= 0; i--)
+        {
+            yield return _scopes[i].Data;
+
+            if (_scopes[i].Kind == ScopeKind.Function)
+                yield break;
+        }
+    }
+
     /// <summary>
     /// A name read as a value. Past a <see cref="ScopeKind.Function"/> scope only an entry that
     /// survives the boundary is admitted, so a body sees the functions declared around it and
