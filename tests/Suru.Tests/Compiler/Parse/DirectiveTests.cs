@@ -83,6 +83,78 @@ public class DirectiveTests
     }
 
     [Fact]
+    public void ProductionIgnoresEveryFunctionMock()
+    {
+        Assert.Equal(
+            "Module test.suru\n",
+            AstPrinter.Print(Source.Parse("#mock f(): 5\n#mock log() skip\n#mock f() pass")));
+    }
+
+    [Fact]
+    public void ParsesAFunctionMockWithAValue()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              MockCallDirective (1,1) unitCost() value
+                BinaryExpression (1,19) +
+                  IntLiteral (1,19) 2
+                  IntLiteral (1,23) 3
+
+            """,
+            Ast("#mock unitCost(): 2 + 3"));
+    }
+
+    [Fact]
+    public void ParsesAFunctionMockThatSkipsTheCall()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              MockCallDirective (1,1) log() skip
+
+            """,
+            Ast("#mock log() skip"));
+    }
+
+    [Fact]
+    public void ParsesAFunctionMockThatPassesTheCallThrough()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              MockCallDirective (1,1) tax() pass
+              ExpressionStatement (2,1)
+                CallExpression (2,1) tax
+
+            """,
+            Ast("#mock tax() pass\ntax()"));
+    }
+
+    [Fact]
+    public void PointsAFunctionMockAtTheFunctionName()
+    {
+        var mock = ParseSingle<MockCallDirective>("#mock unitCost(): 5");
+
+        Assert.Equal(7, mock.NamePosition.Column);
+    }
+
+    [Fact]
+    public void SkipAndPassAreNotKeywords()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              LetStatement (1,1) skip i64
+                IntLiteral (1,15) 1
+              LetStatement (2,1) pass i64
+                IntLiteral (2,15) 2
+
+            """,
+            AstPrinter.Print(Source.Analyzed("let skip i64: 1\nlet pass i64: 2", BuildMode.Test)));
+    }
+
+    [Fact]
     public void ParsesViewOfAnExpression()
     {
         Assert.Equal(
@@ -297,7 +369,62 @@ public class DirectiveTests
             ParseError("let x i64: 1\n#mock x: 1 #view b:"));
     }
 
+    [Fact]
+    public void RejectsAFunctionMockWithArguments()
+    {
+        // The parentheses are reserved for argument matching, so they hold nothing yet.
+        Assert.Equal(
+            $"{Source.Path}(1,9): a function mock takes no arguments yet",
+            ParseError("#mock f(1): 10"));
+    }
+
+    [Fact]
+    public void RejectsAFunctionMockWithNothingAfterTheParentheses()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,11): expected ':', 'skip' or 'pass' after '#mock f()'",
+            ParseError("#mock f() 1"));
+
+        // The next line is a statement of its own, not the mock's missing word.
+        Assert.Equal(
+            $"{Source.Path}(2,1): expected ':', 'skip' or 'pass' after '#mock f()'",
+            ParseError("#mock f()\npass"));
+    }
+
+    [Fact]
+    public void RejectsAFunctionMockFollowedByAnythingElseOnTheLine()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,18): a directive ends at the end of its line",
+            ParseError("#mock log() skip pass"));
+    }
+
+    [Fact]
+    public void RejectsAFunctionMockSpreadOverTwoLines()
+    {
+        Assert.Equal(
+            $"{Source.Path}(2,3): a directive must be written on one line; '#' is on line 1",
+            ParseError("#mock f(): 1\n+ 1"));
+    }
+
     // Semantic diagnostics.
+
+    [Fact]
+    public void AFunctionMockIsNotAnalyzedYet()
+    {
+        // Stands in until Phase C's Analyze item replaces it with the real resolution rules.
+        Assert.Equal(
+            $"{Source.Path}(3,3): '#mock f()' is parsed but function mocks are not analyzed yet",
+            Assert.Single(Source.Analyze(
+                """
+                fn f() i64 { return 1 }
+                fn main() void {
+                  #mock f(): 5
+                  printLn(f())
+                }
+                """,
+                BuildMode.Test)));
+    }
 
     [Fact]
     public void MockReportsAnUnknownVariable()

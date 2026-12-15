@@ -243,16 +243,71 @@ public sealed class Parser
     /// <summary>
     /// <c>#mock &lt;name&gt;: &lt;value&gt;</c>. The colon is an assignment's, not an
     /// annotation's: a mock reports nothing and is never written back to, so anything after its
-    /// value is a mistake rather than text to discard.
+    /// value is a mistake rather than text to discard. A <c>(</c> after the name makes it a
+    /// function mock instead (<see cref="ParseMockCall"/>).
     /// </summary>
     private Statement ParseMock(Token hash)
     {
         var name = Expect(TokenKind.Identifier);
+        var open = _tokens.Current();
+        if (open.Kind == TokenKind.LeftParen && open.Line == hash.Line)
+            return ParseMockCall(hash, name);
+
         _ = Expect(TokenKind.Colon);
         var value = ParseExpression();
         RequireOneLine(hash, _tokens.LastConsumed!);
         RequireNothingElseOnTheLine(hash);
         return new MockDirective(PositionOf(hash), name.Text, PositionOf(name), value);
+    }
+
+    /// <summary>
+    /// <c>#mock &lt;name&gt;()</c> then <c>: &lt;value&gt;</c>, <c>skip</c> or <c>pass</c>.
+    /// <c>skip</c> and <c>pass</c> are not keywords, so like the directive names they stay usable
+    /// as names everywhere else.
+    /// <para>
+    /// Arguments are rejected rather than parsed: the parentheses are kept free for argument
+    /// matching, so they never need a second meaning.
+    /// </para>
+    /// </summary>
+    private Statement ParseMockCall(Token hash, Token name)
+    {
+        _ = Expect(TokenKind.LeftParen);
+        var argument = _tokens.Current();
+        if (argument.Kind != TokenKind.RightParen)
+            throw new ParseException(
+                $"{_tokens.SourcePath}({argument.Line},{argument.Column}): " +
+                "a function mock takes no arguments yet");
+        RequireOneLine(hash, Expect(TokenKind.RightParen));
+
+        var next = _tokens.Current();
+        var (kind, value) = next switch
+        {
+            { Kind: TokenKind.Colon } when next.Line == hash.Line =>
+                (MockKind.Value, ParseMockValue()),
+            { Kind: TokenKind.Identifier, Text: "skip" } when next.Line == hash.Line =>
+                (MockKind.Skip, SkipToken()),
+            { Kind: TokenKind.Identifier, Text: "pass" } when next.Line == hash.Line =>
+                (MockKind.Pass, SkipToken()),
+            _ => throw new ParseException(
+                $"{_tokens.SourcePath}({next.Line},{next.Column}): " +
+                $"expected ':', 'skip' or 'pass' after '#mock {name.Text}()'"),
+        };
+
+        RequireOneLine(hash, _tokens.LastConsumed!);
+        RequireNothingElseOnTheLine(hash);
+        return new MockCallDirective(PositionOf(hash), name.Text, PositionOf(name), kind, value);
+
+        Expression? ParseMockValue()
+        {
+            _ = Expect(TokenKind.Colon);
+            return ParseExpression();
+        }
+
+        Expression? SkipToken()
+        {
+            _tokens.Next();
+            return null;
+        }
     }
 
     /// <summary>

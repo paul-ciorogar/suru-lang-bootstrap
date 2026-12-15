@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `#mock f()` parses
+- **A test build parses the three function-mock forms**: `#mock f(): <expr>`, `#mock f() skip` and `#mock f() pass`, into a new `MockCallDirective` whose `MockKind` is `Value`, `Skip` or `Pass`. `skip` and `pass` are contextual, like the directive names, so `let pass i64: 1` stays legal. The parentheses must be empty (`a function mock takes no arguments yet`), since they are reserved for argument matching. Anything but `:`, `skip` or `pass` after them is `expected ':', 'skip' or 'pass' after '#mock f()'`, and the existing one-line rules apply. A production build still skips the line in the lexer. This is the first work item of Phase C in `doc/RD/todo_test.md`
+- **The analyzer does not resolve function mocks yet.** It reports `'#mock f()' is parsed but function mocks are not analyzed yet`, so a test build stops before codegen. Phase C's Analyze item replaces it
+
 ### Changed — a failed test run still shows what the program printed
 - **A run that times out, or that the channel loses, prints the program's output before its error.** Before, the program's stdout was thrown away and only the error sentence was shown. Now `TestChannel` reads stdout for the child's whole life with no deadline. On any channel failure it kills the child and collects what was printed, and `TestChannelException` carries it as `Output`. `TestResult.Fail(error, output)` hands it on, and `suru test` writes it to stdout before the error, the same order as a successful run. A failure found while reporting (an overflow, an unknown directive id, a program that never began its body) carries the output too. The source is still left unwritten
 - **`FrameException` no longer escapes `TestChannel.Run`.** It arrives as a `TestChannelException` with the same message, since both mean the same thing to a caller

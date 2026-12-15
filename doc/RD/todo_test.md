@@ -465,7 +465,7 @@ Three forms, each a single line like every other directive:
 
 ### Work items
 
-- [ ] **Parse** *(~1.5h)* — `ParseMock` looks for `(` after the name. If it finds one, the result
+- [x] **Parse** *(~1.5h)* — `ParseMock` looks for `(` after the name. If it finds one, the result
       is a new `MockCallDirective(position, name, namePosition, kind, value?)`, where `kind` is
       `Value`, `Skip` or `Pass` and only `Value` has a value. After `)` comes either `:` plus an
       expression, or the identifier `skip`, or the identifier `pass`. Like `view` and `mock`,
@@ -474,6 +474,12 @@ Three forms, each a single line like every other directive:
       existing `RequireNothingElseOnTheLine`. `AstPrinter` renders the new node. *Done when:*
       `DirectiveTests` holds whole-dump cases for all three forms and whole-string cases for each
       diagnostic, and a production lex of all three lines is still empty.
+      *Done:* `MockCallDirective` with `MockKind { Value, Skip, Pass }`, parsed by
+      `Parser.ParseMockCall` and printed as `MockCallDirective (1,1) f() skip`. Arguments are
+      rejected **in the parser** (`a function mock takes no arguments yet`, at the first
+      argument), so the node never carries any. Until the Analyze item lands, the analyzer reports
+      `'#mock f()' is parsed but function mocks are not analyzed yet`, pinned by
+      `DirectiveTests.AFunctionMockIsNotAnalyzedYet`, which the Analyze item replaces.
 
 - [ ] **Analyze** *(~2h)* — the name must resolve through `LookupFunction` to a `FunctionBinding`.
       The diagnostics, each asserted whole in `SemanticTests`:

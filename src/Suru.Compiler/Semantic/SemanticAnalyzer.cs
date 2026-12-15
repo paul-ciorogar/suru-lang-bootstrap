@@ -158,6 +158,11 @@ public sealed class SemanticAnalyzer
                 // A mock is an assignment, down to the diagnostics it produces.
                 AnalyzeStore(mock.NamePosition, mock.Name, mock.Value);
                 break;
+            // TODO(Phase C, Analyze, doc/RD/todo_test.md): the real rules replace this. Until
+            // then a test build stops here, before codegen meets a node it cannot emit.
+            case MockCallDirective mock:
+                Error(mock.Position, $"'#mock {mock.Name}()' is parsed but function mocks are not analyzed yet");
+                break;
             case ViewDirective view:
                 AnalyzeView(view);
                 break;

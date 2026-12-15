@@ -92,6 +92,12 @@ public static class AstPrinter
                 AppendNode(output, depth, "MockDirective", mock.Position, mock.Name);
                 AppendExpression(output, mock.Value, depth + 1, withTypes);
                 break;
+            case MockCallDirective mock:
+                AppendNode(output, depth, "MockCallDirective", mock.Position,
+                    $"{mock.Name}() {mock.Kind.ToString().ToLowerInvariant()}");
+                if (mock.Value is not null)
+                    AppendExpression(output, mock.Value, depth + 1, withTypes);
+                break;
             case ViewDirective view:
                 AppendNode(output, depth, "ViewDirective", view.Position, $"#{view.Id}");
                 AppendExpression(output, view.Subject, depth + 1, withTypes);

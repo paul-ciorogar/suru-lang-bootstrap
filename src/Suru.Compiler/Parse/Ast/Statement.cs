@@ -132,6 +132,43 @@ public sealed class MockDirective(
     public Expression Value { get; } = value;
 }
 
+/// <summary>What a <see cref="MockCallDirective"/> does to the call it covers.</summary>
+public enum MockKind
+{
+    /// <summary><c>#mock f(): &lt;value&gt;</c>: the call yields the value and <c>f</c> does not run.</summary>
+    Value,
+
+    /// <summary><c>#mock f() skip</c>: a <c>void</c> <c>f</c> does not run.</summary>
+    Skip,
+
+    /// <summary><c>#mock f() pass</c>: <c>f</c> runs live, its own directives included.</summary>
+    Pass,
+}
+
+/// <summary>
+/// <c>#mock &lt;name&gt;()</c> followed by <c>: &lt;value&gt;</c>, <c>skip</c> or <c>pass</c>:
+/// covers exactly the next call to the function, written below it in the same block. Kept apart
+/// from <see cref="MockDirective"/> because it is not an assignment: the name is a function's,
+/// and what it replaces is a call, not a binding.
+/// <para>
+/// The parentheses are empty for now; they are where argument matching will go.
+/// </para>
+/// </summary>
+public sealed class MockCallDirective(
+    SourcePosition position,
+    string name,
+    SourcePosition namePosition,
+    MockKind kind,
+    Expression? value) : Directive(position)
+{
+    public string Name { get; } = name;
+    public SourcePosition NamePosition { get; } = namePosition;
+    public MockKind Kind { get; } = kind;
+
+    /// <summary>Set exactly when <see cref="Kind"/> is <see cref="MockKind.Value"/>.</summary>
+    public Expression? Value { get; } = value;
+}
+
 /// <summary>
 /// <c>#view &lt;subject&gt;:</c>: reports the subject's value into its own source line, after
 /// the colon.
