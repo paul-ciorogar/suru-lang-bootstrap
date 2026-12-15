@@ -16,7 +16,7 @@ below lands, those are where its behaviour gets written down.
 |---|---|---|
 | `#mock` / `#view` / `#assert`, test mode, annotation | built | [The directives](#the-directives) |
 | Records over a unix socket, framed protocol, crash vs `undefined` | built | [Phase A](#phase-a--one-shot-over-the-socket) |
-| `#mock f()`: mocking a function call | decided, not built | [Phase C](#phase-c--mocking-a-function-call) |
+| `#mock f()`: mocking a function call | built (`pass` waits on D) | [Phase C](#phase-c--mocking-a-function-call) |
 | Tests on functions, `undefined` as a value, the spec file | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
 | Fail-fast asserts, `#view-step-N` | decided, not built | [Later](#later-designed-not-scheduled) |
@@ -63,6 +63,7 @@ fn main() void {
 | Directive | Reads | Writes |
 | --- | --- | --- |
 | `#mock <name>: <expr>` | an expression | the binding, at the point it is written |
+| `#mock f(): <expr>` / `skip` / `pass` | an expression, or nothing | the next call to `f` (see [Phase C](#phase-c--mocking-a-function-call)) |
 | `#view <expr>:` | an expression | its own source line, after the `:` |
 | `#assert(<expr>, <expr>):` | two expressions | its own source line, **and** the terminal on failure |
 
@@ -377,7 +378,10 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 
 ## Phase C — mocking a function call
 
-`#mock` today stubs a **variable**. A test of one function also needs to stub what that function
+*Built*, except what `pass` will mean once Phase D lands. The user-facing description is
+[doc/testing.md](../testing.md#mock-f--stub-a-call).
+
+Plain `#mock` stubs a **variable**. A test of one function also needs to stub what that function
 **calls**: a collaborator that is slow, not written yet, or simply not what this case is about.
 
 ```suru
@@ -459,6 +463,11 @@ Three forms, each a single line like every other directive:
   of its own says what happens to the call, and it keeps `:` meaning "this is the value".
   *Rejected:* `#mock log():` with an empty value, which reads like a value someone forgot to
   write. `pass` works for a `void` function as for any other.
+- **A builtin is mocked like any function** (*revised: the first version rejected `printLn`*).
+  A builtin is often what a test most needs to keep out of a run: `printLn` is harmless, but a
+  builtin that writes to disk or opens a socket would not be. Its mocks queue under one shared
+  `FunctionBinding`, so it matches calls exactly as a declared function does. `printLn` is
+  `void`, so `#mock printLn() skip` is its value-free form, and its argument still runs.
 - **`()` is empty, and it matches the next call whatever its arguments.** Arguments inside the
   parentheses are rejected for now (`a function mock takes no arguments yet`). That leaves room for argument matching
   (`#mock f(1): 10`) without having to give the parentheses a second meaning later.
@@ -485,7 +494,8 @@ Three forms, each a single line like every other directive:
       The diagnostics, each asserted whole in `SemanticTests`:
       - `unknown function 'f'` (the same wording as a call)
       - `'x' is a variable; '#mock x' without '()' mocks it`
-      - `'printLn' is a builtin and cannot be mocked`
+      - ~~`'printLn' is a builtin and cannot be mocked`~~ — *revised: a builtin is mockable,
+        see the decision above*
       - `'main' cannot be mocked`
       - `cannot mock 'f' of return type 'i64' with a value of type 'f64'`
       - `'log' returns nothing; '#mock log() skip' mocks a void function`
@@ -550,9 +560,14 @@ Three forms, each a single line like every other directive:
       because a sum reads the same in either order. `MockFunctionTests` checks both builds'
       stdout, each `#view`, and that annotating twice gives the same source.
 
-- [ ] **Docs** *(~1h)* — a `#mock` subsection in `doc/testing.md` for function mocks, and the
+- [x] **Docs** *(~1h)* — a `#mock` subsection in `doc/testing.md` for function mocks, and the
       directive table in [The directives](#the-directives), `CHANGELOG.md`, and `CLAUDE.md`'s mention of
       `#mock`.
+      *Done:* `doc/testing.md` has a "`#mock f()` — stub a call" section: the three forms, one
+      mock per call and where that call may be, what still runs at a mocked call, `skip`, what
+      `pass` means until Phase D, and every diagnostic, each compiled against the current build.
+      The directive table has a row for the function forms, and the table at the top marks
+      Phase C built.
 
 ### Open questions
 
@@ -1192,7 +1207,7 @@ Work items:
 ---
 
 **Phase A: 19 items, ~27 h** — all done.
-**Phase C: 5 items, ~7.5 h.** Lexical, one mock per call, decided. Independent of Phase B, and
+**Phase C: 5 items, ~7.5 h** — all done. Lexical, one mock per call. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
 **Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked
 parameters are `undefined`. No question remains open.

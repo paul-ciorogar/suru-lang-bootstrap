@@ -24,8 +24,9 @@ public class MockFunctionTests
     [Fact]
     public void AProductionBuildRunsTheRealFunctions()
     {
+        // The 8 is 'quiet's printLn, which the test build skips.
         Assert.Equal(
-            "12\n6\n2\n2\n9\n24\n4\n",
+            "12\n6\n2\n2\n9\n24\n8\n4\n",
             Executable.Run(_fixtures.GetExecutable("mock-function")));
     }
 

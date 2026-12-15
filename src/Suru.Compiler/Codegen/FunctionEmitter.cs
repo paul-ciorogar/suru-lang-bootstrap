@@ -212,7 +212,7 @@ public sealed partial class CodeGenerator
                 case BoolLiteral or IntLiteral or FloatLiteral:
                     return Literal(expression);
                 case CallExpression { Name: "printLn", Args.Count: 1 } call:
-                    EmitPrintLn(call.Args[0]);
+                    EmitPrintLn(call);
                     return default;
                 case CallExpression call:
                     return EmitCall(call);
@@ -516,9 +516,18 @@ public sealed partial class CodeGenerator
             return _builder.BuildCall2(function.Type, function.Function, arguments, call.Name);
         }
 
-        private void EmitPrintLn(Expression arg)
+        /// <summary>
+        /// The builtin is <c>void</c>, so <c>skip</c> is the one mock that changes it: the argument
+        /// still runs, as at any mocked call, and nothing is printed.
+        /// </summary>
+        private void EmitPrintLn(CallExpression call)
         {
-            var (format, argument) = Render(EmitExpr(arg), TypeOf(arg));
+            var arg = call.Args[0];
+            var value = EmitExpr(arg);
+            if (call.Mock?.Kind == MockKind.Skip)
+                return;
+
+            var (format, argument) = Render(value, TypeOf(arg));
             Printf(format + "\n", argument);
         }
 

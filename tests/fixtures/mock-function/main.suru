@@ -96,6 +96,13 @@ fn logs() void {
   log(2)
 }
 
+// A builtin is mocked like any function, so a test can keep its effect out of a run: the
+// skipped 'printLn' prints nothing, and its argument still runs.
+fn quiet() void {
+  #mock printLn() skip
+  printLn(noisy(4))
+}
+
 fn main() void {
   printLn(price(3))
   order()
@@ -105,6 +112,7 @@ fn main() void {
   printLn(sideEffects())
   printLn(fact(4))
   logs()
+  quiet()
   #mock two(): 50
   printLn(two() + helper())
 }

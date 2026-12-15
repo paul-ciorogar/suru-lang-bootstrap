@@ -48,7 +48,8 @@ It also means a mistake in a directive is only reported by `suru test`.
 In a **test run** the line is code. It is lexed, typed and compiled like any other
 statement, and it obeys every rule the rest of the language does.
 
-`mock`, `view` and `assert` are test specific keywords. `let view i64: 1` is still a legal binding.
+`mock`, `view` and `assert` are test specific keywords, and so are `skip` and `pass` after a
+[function mock](#mock-f--stub-a-call). `let view i64: 1` is still a legal binding.
 
 A directive is a statement, so like every other statement it belongs in a
 [function](functions.md). At file level it is an error, reported only by `suru test`, since
@@ -167,6 +168,207 @@ error: hello.suru(2,9): unknown variable 'seed'
 
 > `#mock` is the only directive that changes what the program computes. A test build can
 > therefore pass on values production never produces. `#view` and `#assert` only look.
+
+## `#mock f()` — stub a call
+
+A test of one function often needs to stub what that function **calls**: a collaborator that
+is slow, not written yet, or not what this case is about. `#mock f(): <value>` does that. The
+next call to `f` yields `<value>`, and `f`'s body does not run:
+
+```suru
+fn unitCost() i64 {
+  return 3
+}
+
+fn price(qty i64) i64 {
+  #mock unitCost(): 5
+  let total i64: qty * unitCost()
+  #view total: 15
+  return total + unitCost()
+}
+
+fn main() void {
+  printLn(price(3))
+}
+```
+
+```
+18
+```
+
+A production build prints `12`. The test build prints `18`, because the mock covered the first
+call (`3 * 5`) and the second call, which has no mock of its own, ran the real `unitCost`.
+
+There are three forms:
+
+| Form | The next call to `f` |
+| --- | --- |
+| `#mock f(): <value>` | evaluates its arguments, then yields `<value>` instead of running `f` |
+| `#mock f() skip` | for a `void` `f`: evaluates its arguments, and does not run `f` |
+| `#mock f() pass` | runs `f` as if there were no mock (see below) |
+
+### One mock, one call
+
+**A mock covers exactly one call: the next call to `f` written below it.** A function called
+three times needs three mocks, one before each call. That keeps a test the same shape as the
+code: one value per written call.
+
+- **The call may be anywhere below the mock in its block**, including inside a nested block,
+  an `if` arm or a `while` body. In `if c { f() } else { f() }` the mock covers the `then` call,
+  and the `else` call, the next one written, stays uncovered.
+- **A call in a loop is one written call**, so its mock covers every pass of the loop.
+- **Several mocks of `f` are taken in the order they were written**, by calls in the order they
+  are evaluated. That is source order, except that arguments are evaluated before the call
+  they are passed to, so in `f(f())` the first mock covers the inner call. `f() + f()` needs
+  two mocks above it.
+- **A mock covers only a call written in its own function.** Mocking `unitCost` in `main`
+  changes nothing inside a `price` that `main` calls. To stub `price`'s collaborator, the mock
+  goes in `price`. A nested `fn` body is out of reach too, just as it cannot see an enclosing
+  variable.
+
+A mock with no call left to cover is an error, which is also what one mock too many reads:
+
+```suru
+fn unitCost() i64 {
+  return 3
+}
+
+fn main() void {
+  #mock unitCost(): 5
+  #mock unitCost(): 7
+  printLn(unitCost())
+}
+```
+
+```
+error: hello.suru(7,3): '#mock unitCost()' covers no call; nothing below it in this block calls 'unitCost'
+```
+
+A call with no mock is not an error. It runs `f`.
+
+### What runs at a mocked call
+
+**The value is evaluated once, where the mock is written**, like a `let`. So `#mock f(): x`
+reads the `x` visible at the mock, not whichever `x` the call site sees.
+
+**The arguments are still evaluated**, left to right, then discarded. An argument can hold
+calls and directives of its own, and skipping them would make a mock change more than the one
+function it names.
+
+### `void` functions: `skip`
+
+A `void` function has nothing to yield, so it is mocked with `skip`. Here only the uncovered
+call reaches the `#view` in `log`:
+
+```suru
+fn log(n i64) void {
+  #view n: 1
+}
+
+fn main() void {
+  log(1)
+  #mock log() skip
+  log(2)
+}
+```
+
+Each form is checked against the function it names:
+
+```suru
+fn log(n i64) void {
+  printLn(n)
+}
+
+fn main() void {
+  #mock log(): 1
+  log(2)
+}
+```
+
+```
+error: hello.suru(6,3): 'log' returns nothing; '#mock log() skip' mocks a void function
+```
+
+and `#mock unitCost() skip` on a function that returns a value reads
+`'#mock unitCost() skip' is for a void function; 'unitCost' returns 'i64', so give it a value`.
+A value must have the function's return type:
+
+```suru
+fn unitCost() i64 {
+  return 3
+}
+
+fn main() void {
+  #mock unitCost(): 1.5
+  printLn(unitCost())
+}
+```
+
+```
+error: hello.suru(6,21): cannot mock 'unitCost' of return type 'i64' with a value of type 'f64'
+```
+
+### `pass`
+
+`#mock f() pass` takes the next call like any other mock, and lets `f` run. Today that is
+exactly what an uncovered call does, so `pass` changes nothing you can observe yet. It exists
+for tests on single functions, designed and not yet built, where a `pass` call runs `f` with
+its own directives live and an uncovered call runs it as production would. The spelling is
+fixed now so that its meaning does not change when that lands.
+
+### What can be mocked
+
+Any function the call could reach can be mocked, **builtins included**. A builtin is often
+exactly what a test must keep out of a run. `printLn` is harmless, but a builtin that writes
+to disk or opens a socket would not be. `printLn` is `void`, so it is mocked with `skip`, and
+its argument still runs:
+
+```suru
+fn main() void {
+  #mock printLn() skip
+  printLn(1)
+  printLn(2)
+}
+```
+
+```
+2
+```
+
+Anything that is not a function is rejected:
+
+```suru
+fn main() void {
+  let x i64: 1
+  #mock x(): 5
+  #mock nope(): 1
+}
+```
+
+```
+error: hello.suru(3,9): 'x' is a variable; '#mock x' without '()' mocks it
+error: hello.suru(4,9): unknown function 'nope'
+```
+
+`main` cannot be mocked either, since it cannot be called.
+
+The parentheses must be empty, and a mock matches the next call whatever its arguments. They
+are reserved for matching on arguments (`#mock f(1): 10`), which is not built:
+
+```suru
+fn unitCost() i64 {
+  return 3
+}
+
+fn main() void {
+  #mock unitCost(2): 5
+  printLn(unitCost())
+}
+```
+
+```
+error: hello.suru(6,18): a function mock takes no arguments yet
+```
 
 ## `#view` — see a value
 

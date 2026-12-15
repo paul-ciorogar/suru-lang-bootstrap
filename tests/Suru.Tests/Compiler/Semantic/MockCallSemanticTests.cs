@@ -580,11 +580,46 @@ public class MockCallSemanticTests
     }
 
     [Fact]
-    public void MockingPrintLnIsReported()
+    public void ASkipMockCoversTheNextCallToPrintLn()
     {
         Assert.Equal(
-            [Error(2, 9, "'printLn' is a builtin and cannot be mocked")],
-            Analyze("fn main() void {\n  #mock printLn() skip\n  printLn(1)\n}"));
+            """
+            Module test.suru
+              FunctionDeclaration (1,1) main void : void
+                BlockStatement (1,16) function
+                  MockCallDirective (2,3) printLn() skip
+                  ExpressionStatement (3,3)
+                    CallExpression (3,3) printLn : void <- #mock (2,3) skip
+                      IntLiteral (3,11) 1 : i64
+                  ExpressionStatement (4,3)
+                    CallExpression (4,3) printLn : void
+                      IntLiteral (4,11) 2 : i64
+
+            """,
+            TypedDump(
+                """
+                fn main() void {
+                  #mock printLn() skip
+                  printLn(1)
+                  printLn(2)
+                }
+                """));
+    }
+
+    [Fact]
+    public void AValueMockOfPrintLnIsReported()
+    {
+        Assert.Equal(
+            [Error(2, 3, "'printLn' returns nothing; '#mock printLn() skip' mocks a void function")],
+            Analyze("fn main() void {\n  #mock printLn(): 1\n  printLn(1)\n}"));
+    }
+
+    [Fact]
+    public void APrintLnMockThatCoversNoCallIsReported()
+    {
+        Assert.Equal(
+            [Error(2, 3, "'#mock printLn()' covers no call; nothing below it in this block calls 'printLn'")],
+            Analyze("fn main() void {\n  #mock printLn() skip\n}"));
     }
 
     [Fact]

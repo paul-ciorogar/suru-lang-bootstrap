@@ -14,6 +14,14 @@ public sealed class SemanticAnalyzer
     private const string PrintLn = "printLn";
 
     /// <summary>
+    /// What <c>printLn</c>'s mocks are queued under, so the builtin is mocked like any function:
+    /// a test must be able to keep a builtin's effect on the world out of a run. Its one parameter
+    /// is left untyped, because the builtin takes any printable type and no signature can say so.
+    /// </summary>
+    private static readonly FunctionBinding PrintLnBinding =
+        new(new FunctionSignature(PrintLn, [null], SuruType.Void));
+
+    /// <summary>
     /// The entry point, and nothing else: reserved at every level and never callable, so
     /// <c>main</c> runs exactly once per run.
     /// </summary>
@@ -512,7 +520,8 @@ public sealed class SemanticAnalyzer
 
         if (mock.Name == PrintLn)
         {
-            Error(mock.NamePosition, $"'{PrintLn}' is a builtin and cannot be mocked");
+            CheckMockAgainst(PrintLnBinding.Signature, mock, valueType);
+            _scopes.Current.Add(PrintLnBinding, mock);
             return;
         }
 
@@ -750,7 +759,10 @@ public sealed class SemanticAnalyzer
 
         // Matched before the scope is consulted, so no declaration can take the builtin's name.
         if (call.Name == PrintLn)
+        {
+            call.Mock = TakeMock(PrintLnBinding);
             return ResolvePrintLn(call);
+        }
 
         // Whether or not the file declares one, so the rule does not depend on the rest of it.
         // Void is the only type 'main' may have, so the call's context does not cascade.
