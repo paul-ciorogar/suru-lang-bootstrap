@@ -15,7 +15,7 @@ below lands, those are where its behaviour gets written down.
 | Part | State | Section |
 |---|---|---|
 | `#mock` / `#view` / `#assert`, test mode, annotation | built | [The directives](#the-directives) |
-| Records over a unix socket, framed protocol, crash vs `undefined` | built, 2 items left | [Phase A](#phase-a--one-shot-over-the-socket) |
+| Records over a unix socket, framed protocol, crash vs `undefined` | built, 1 item left | [Phase A](#phase-a--one-shot-over-the-socket) |
 | `#mock f()`: mocking a function call | decided, not built | [Phase C](#phase-c--mocking-a-function-call) |
 | Tests on functions, `undefined` as a value, the spec file | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
@@ -294,8 +294,7 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 - [x] **Write `runtime/suru_rt.c`** *(~2h)* — constructor connects from `SURU_TEST_CHANNEL`,
       destructor closes, `suru_frame_begin` / `suru_field` / `suru_frame_end`. Overflow is the
       fifth `kind`, `overflow`. `SIGPIPE` is ignored so a harness that went away cannot kill the
-      child with something the driver reads as a crash. Exercised only end to end so far; §5's C
-      children are the first direct test of it.
+      child with something the driver reads as a crash. Tested directly by §5's C children.
 
 - [x] **Ship and locate the shim** *(~1h)* — `RuntimeShim.Locate` / `RuntimeShim.MissingMessage`;
       `RuntimeShimTests` proves the content item copies through a project reference.
@@ -317,8 +316,8 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
       `sun_path`'s 108 bytes up front, because the shim's over-length guard is a silent return.
 
 - [x] **Drain both channels concurrently** *(~2h)* — one `Task.WhenAll` over the socket, stdout
-      and `WaitForExitAsync`. **Still untested**: only a child that floods stdout can find the
-      deadlock this prevents (§5).
+      and `WaitForExitAsync`. Tested by §5's flooding child, which hangs to the deadline when
+      the drain is made sequential.
 
 - [x] **Name every failure** *(~1.5h)* — `TestChannelException`, nine sentences, passed through
       verbatim. A run that throws one leaves the source **unwritten**. `--timeout` and
@@ -326,7 +325,7 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 
 - [x] **Consume `run-started` / `run-finished`** *(~1.5h)* — `TestResult.Crashed` and
       `Unreported`, kept apart from `Undefined`. A crashed run's unanswered lines are blanked.
-      **Still untested**, for the same reason as above.
+      Tested by §5's crashing child.
 
 ### 5. Tests and docs
 
@@ -342,7 +341,7 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
       copy is byte-identical to the fixture. The C children below add their cases to the same
       class.
 
-- [ ] **C children for the failures Suru cannot produce** *(~2h)* — nothing in the language
+- [x] **C children for the failures Suru cannot produce** *(~2h)* — nothing in the language
       exits mid-run (divide by zero traps on x86 and yields 0 on ARM64, so a fixture built on it
       passes on only one of those machines), and nothing can send a garbage frame or flood stdout
       on purpose. Small C programs compiled at test time against `runtime/suru_rt.c` (which
@@ -350,6 +349,17 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
       connects; connects then stalls; exits mid-run (crash reported, earlier directives still
       annotated); sends garbage; and **floods stdout while framing**, which is the only test that
       can catch the two-pipe deadlock. These are also the first direct tests of the shim.
+      *Done:* [CChildren](tests/Suru.Tests/CChildren.cs) compiles inline C programs, with or
+      without the shim, and
+      [TestChannelTests](tests/Suru.Tests/Compiler/Testing/TestChannelTests.cs) asserts each
+      sentence whole: exits without connecting, never connects, stalls, connects and never
+      begins, crashes (via `TestRun.Report`, now public), garbage, a frame cut short, and the
+      flood. Two findings. First, a frame error used to leave the child running, because only
+      the run deadline killed it, and `Drain` now kills it on any failure. Second, the crashing
+      child dies by `SIGKILL`, not `abort()`, because a core-dumping signal hands the process
+      to the host's crash reporter (apport on Ubuntu), which held it open for about 1.2 s.
+      That is past the default 1000 ms deadline, so a real crash on such a host reads as a
+      timeout.
 
 - [ ] **Documentation** *(~1h)* — `CHANGELOG.md`, `CLAUDE.md`, `doc/test-protocol.md` are done,
       and `doc/testing.md` no longer describes the `\x1e` stdout channel. Still open:
@@ -1152,8 +1162,7 @@ Work items:
 
 ---
 
-**Phase A: 19 items, ~27 h** — 17 done. Left: the C children for the failures Suru cannot
-produce, and `doc/testing.md`'s account of timeouts.
+**Phase A: 19 items, ~27 h** — 18 done. Left: `doc/testing.md`'s account of timeouts.
 **Phase C: 5 items, ~7.5 h.** Lexical, one mock per call, decided. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
 **Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked

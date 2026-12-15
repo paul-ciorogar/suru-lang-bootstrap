@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Suru.Compiler;
 using Suru.Compiler.Testing;
 
 namespace Suru.Tests.Compiler.Testing;
@@ -5,17 +7,32 @@ namespace Suru.Tests.Compiler.Testing;
 /// <summary>
 /// The channel's failures, each its own sentence. A run that fails on the channel leaves the
 /// source unwritten, since nothing it reported can be trusted to be the whole story.
+/// <para>
+/// Most of them cannot be produced from Suru — nothing in the language exits mid-run, writes a
+/// raw byte or floods stdout on purpose — so <see cref="CChildren"/> stand in for the test build
+/// and are driven against <see cref="TestChannel"/> directly. They are also the first direct
+/// tests of the shim.
+/// </para>
 /// </summary>
 [Collection("Integration")]
-public class TestChannelTests
+public class TestChannelTests : IClassFixture<CChildren>
 {
     /// <summary>Short, because the run is meant to be killed at this deadline.</summary>
     private static readonly TestOptions Hang =
         new(TestOptions.Default.Connect, TimeSpan.FromMilliseconds(200));
 
-    private readonly CompiledFixtures _fixtures;
+    /// <summary>Short, because the child is meant never to connect.</summary>
+    private static readonly TestOptions NoConnect =
+        new(TimeSpan.FromMilliseconds(100), TestOptions.Default.Run);
 
-    public TestChannelTests(CompiledFixtures fixtures) => _fixtures = fixtures;
+    private readonly CompiledFixtures _fixtures;
+    private readonly CChildren _children;
+
+    public TestChannelTests(CompiledFixtures fixtures, CChildren children)
+    {
+        _fixtures = fixtures;
+        _children = children;
+    }
 
     [Fact]
     public void AProgramThatNeverEndsIsKilledAtTheRunDeadline()
@@ -32,5 +49,240 @@ public class TestChannelTests
         Assert.Equal(
             File.ReadAllText(CompiledFixtures.FixturePath("hang")),
             _fixtures.GetFailedTestRun("hang", Hang).Source);
+    }
+
+    [Fact]
+    public void AProgramThatExitsWithoutConnectingSaysSo()
+    {
+        var child = _children.Build("exits", "int main(void) { return 3; }", withShim: false);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, NoConnect));
+        Assert.Equal(
+            "The program exited with 3 without ever connecting to the test channel.",
+            error.Message);
+    }
+
+    [Fact]
+    public void AProgramThatNeverConnectsIsKilledAtTheConnectDeadline()
+    {
+        var child = _children.Build("never-connects", "int main(void) { sleep(30); return 0; }", withShim: false);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, NoConnect));
+        Assert.Equal(
+            "The program did not reach the test channel within 100ms. Raise it with --connect-timeout=<ms>.",
+            error.Message);
+    }
+
+    [Fact]
+    public void AProgramThatConnectsAndStallsIsKilledAtTheRunDeadline()
+    {
+        var child = _children.Build("stalls", """
+            int main(void)
+            {
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                sleep(30);
+                return 0;
+            }
+            """);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, Hang));
+        Assert.Equal(
+            "The program connected but did not finish within 200ms, and was killed. Raise it with --timeout=<ms>.",
+            error.Message);
+    }
+
+    [Fact]
+    public void AProgramThatConnectsAndNeverBeginsSaysSo()
+    {
+        var child = _children.Build("never-begins", "int main(void) { return 0; }");
+        var run = TestChannel.Run(child, TestOptions.Default);
+        var sourcePath = Write("never-begins.suru", "fn main() void { }\n");
+
+        var error = Assert.Throws<TestChannelException>(
+            () => TestRun.Report(Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test), sourcePath, run));
+        Assert.Equal("The program connected to the test channel and never began its body.", error.Message);
+    }
+
+    [Fact]
+    public void ACrashedRunKeepsWhatItReportedAndBlanksTheRest()
+    {
+        // SIGKILL rather than abort(): a core-dumping signal hands the process to the system's
+        // crash reporter, which can hold it open, socket and all, past the run deadline.
+        var child = _children.Build("crashes", """
+            #include <signal.h>
+
+            int main(void)
+            {
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                begin("view"); suru_field("id", "%d", 0); suru_field("value", "%d", 7); suru_frame_end();
+                raise(SIGKILL);
+                return 0;
+            }
+            """);
+
+        var run = TestChannel.Run(child, TestOptions.Default);
+        Assert.Equal([Frame.RunStarted, Frame.View], run.Frames.Select(frame => frame.Kind));
+
+        // The second line holds a stale value from an earlier run, which a crash must not leave
+        // standing as if this run had confirmed it.
+        var sourcePath = Write("crashes.suru", """
+            fn main() void {
+              let a i64: 7
+              #view a:
+              let b i64: 8
+              #view b: 8
+            }
+
+            """);
+        var result = TestRun.Report(Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test), sourcePath, run);
+
+        Assert.True(result.Crashed);
+        Assert.Equal(1, result.Unreported);
+        Assert.Equal(0, result.Undefined);
+        Assert.Equal("""
+            fn main() void {
+              let a i64: 7
+              #view a: 7
+              let b i64: 8
+              #view b:
+            }
+
+            """, File.ReadAllText(sourcePath));
+    }
+
+    [Fact]
+    public void GarbageOnTheChannelIsAFrameError()
+    {
+        var child = _children.Build("garbage", """
+            int main(void)
+            {
+                int fd = connect_channel();
+                write(fd, "garbage\n", 8);
+                return 0;
+            }
+            """, withShim: false);
+
+        var error = Assert.Throws<FrameException>(() => TestChannel.Run(child, TestOptions.Default));
+        Assert.Equal(
+            "the test channel sent a frame that does not begin with 'Content-Length:'",
+            error.Message);
+    }
+
+    [Fact]
+    public void AFrameCutShortIsReported()
+    {
+        var child = _children.Build("cut-short", """
+            int main(void)
+            {
+                const char *bytes = "Content-Length: 50\r\n\r\nkind:4:view\n";
+                int fd = connect_channel();
+                write(fd, bytes, strlen(bytes));
+                return 0;
+            }
+            """, withShim: false);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, TestOptions.Default));
+        Assert.Equal(
+            "The test channel ended in the middle of a frame: the program stopped mid-message.",
+            error.Message);
+    }
+
+    /// <summary>
+    /// A frame error ends the read while the child is still running. It has to be killed, or it
+    /// outlives the run that started it. The child leaves its pid beside itself, since a run
+    /// that throws hands nothing back.
+    /// </summary>
+    [Fact]
+    public void AChildThatSentGarbageIsKilled()
+    {
+        var child = _children.Build("garbage-then-sleeps", """
+            int main(int argc, char **argv)
+            {
+                char path[4096];
+                FILE *pid;
+                int fd;
+
+                (void)argc;
+                snprintf(path, sizeof path, "%s.pid", argv[0]);
+                pid = fopen(path, "w");
+                fprintf(pid, "%d", (int)getpid());
+                fclose(pid);
+
+                fd = connect_channel();
+                write(fd, "garbage\n", 8);
+                sleep(30);
+                return 0;
+            }
+            """, withShim: false);
+
+        Assert.Throws<FrameException>(() => TestChannel.Run(child, TestOptions.Default));
+
+        var pid = int.Parse(File.ReadAllText(child + ".pid"));
+        Assert.True(Gone(pid, TimeSpan.FromSeconds(2)), $"the child {pid} is still running");
+    }
+
+    /// <summary>
+    /// Both pipes overfilled at once, interleaved: 1 MiB of stdout, against a pipe buffer of
+    /// about 64 KB, and some 400 KB of frames against the socket's. A driver that read either
+    /// to the end before the other would block until the deadline.
+    /// </summary>
+    [Fact]
+    public void FloodingStdoutWhileFramingDoesNotDeadlock()
+    {
+        var child = _children.Build("floods", """
+            int main(void)
+            {
+                static char block[16384];
+                int round, i;
+
+                memset(block, 'x', sizeof block);
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+
+                for (round = 0; round < 64; round++) {
+                    fwrite(block, 1, sizeof block, stdout);
+                    for (i = 0; i < 200; i++) {
+                        begin("view"); suru_field("id", "%d", 0); suru_field("value", "%d", i); suru_frame_end();
+                    }
+                }
+
+                fflush(stdout);
+                begin("run-finished"); suru_field("run", "%d", 0); suru_field("exit", "%d", 0); suru_frame_end();
+                return 0;
+            }
+            """);
+
+        var run = TestChannel.Run(child, new TestOptions(TestOptions.Default.Connect, TimeSpan.FromSeconds(5)));
+
+        Assert.Equal(64 * 16384, run.Output.Length);
+        Assert.Equal(2 + 64 * 200, run.Frames.Count);
+        Assert.Equal(Frame.RunFinished, run.Frames[^1].Kind);
+        Assert.Equal(0, run.ExitCode);
+    }
+
+    private string Write(string name, string text)
+    {
+        var path = Path.Combine(_children.Dir, name);
+        File.WriteAllText(path, text);
+        return path;
+    }
+
+    private static bool Gone(int pid, TimeSpan within)
+    {
+        var deadline = Stopwatch.StartNew();
+        while (deadline.Elapsed < within)
+        {
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                if (process.HasExited)
+                    return true;
+            }
+            catch (ArgumentException)
+            {
+                return true;
+            }
+            Thread.Sleep(20);
+        }
+        return false;
     }
 }

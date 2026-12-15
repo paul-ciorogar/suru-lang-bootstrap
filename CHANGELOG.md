@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a child that sent garbage was left running
+- **`TestChannel` now kills the child on any failure, not only at the run deadline.** A frame error (`FrameException`), or a channel that ended mid-frame, used to end the read with the child still alive. A program that sent garbage and kept running then outlived the run that started it
+
+### Added — the channel's failures are tested
+- **C children stand in for the failures Suru cannot produce.** The new `CChildren` test fixture compiles small inline C programs at test time, with or without `runtime/suru_rt.c`. `TestChannelTests` drives them against `TestChannel` directly and asserts each failure's sentence whole. The cases are a program that exits without connecting, one that never connects, one that stalls, one that connects and never begins, one that crashes mid-run (its reported directive is annotated and the rest are blanked), garbage on the channel, a frame cut short, and a child that sent garbage, which must be killed. A child that floods 1 MiB of stdout while sending 12 800 frames is the first test that catches the two-pipe deadlock: with a sequential drain it hangs to the deadline. These are also the first direct tests of the shim
+- **`TestRun` and `TestRun.Report` are public**, so a test can feed a C child's `ChannelRun` to the reporting half
+
 ### Added — the run deadline is tested
 - **A `hang` fixture tests `--timeout` for the first time.** `fn main` sends one `#view` and then loops forever in `while true { }`. The new `TestChannelTests` runs it under a 200 ms deadline and checks two things: the error is the whole run-deadline sentence, and the fixture's copy is left byte-identical, even though the `#view`'s frame arrived before the kill. `CompiledFixtures.GetFailedTestRun(name, options)` is the helper for a test run that is expected to fail. It runs once, under the given deadlines, and returns the errors and the source as the run left it
 

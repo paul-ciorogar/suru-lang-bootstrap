@@ -12,7 +12,7 @@ namespace Suru.Compiler.Testing;
 /// which is what lets the channel change underneath it.
 /// </para>
 /// </summary>
-internal static class TestRun
+public static class TestRun
 {
     /// <summary>
     /// Written back into a directive's line when the run finished without reaching it. Not part
@@ -30,7 +30,7 @@ internal static class TestRun
     /// </summary>
     private const string Unknown = "";
 
-    internal static TestResult Report(Module module, string sourcePath, ChannelRun run)
+    public static TestResult Report(Module module, string sourcePath, ChannelRun run)
     {
         var directives = new Dictionary<int, Directive>();
         CollectDirectives(module.Statements, directives);

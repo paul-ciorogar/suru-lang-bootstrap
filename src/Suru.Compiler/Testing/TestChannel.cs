@@ -165,6 +165,13 @@ public static class TestChannel
                 $"The program connected but did not finish within " +
                 $"{options.Run.TotalMilliseconds:0}ms, and was killed. Raise it with --timeout=<ms>.");
         }
+        catch
+        {
+            // A channel that said something unreadable ends the read, not the child. A run we
+            // have stopped listening to must not outlive us.
+            Kill(process);
+            throw;
+        }
 
         return new ChannelRun(await frames, await output, process.ExitCode);
     }
