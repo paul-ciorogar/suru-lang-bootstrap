@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — a failed test run still shows what the program printed
+- **A run that times out, or that the channel loses, prints the program's output before its error.** Before, the program's stdout was thrown away and only the error sentence was shown. Now `TestChannel` reads stdout for the child's whole life with no deadline. On any channel failure it kills the child and collects what was printed, and `TestChannelException` carries it as `Output`. `TestResult.Fail(error, output)` hands it on, and `suru test` writes it to stdout before the error, the same order as a successful run. A failure found while reporting (an overflow, an unknown directive id, a program that never began its body) carries the output too. The source is still left unwritten
+- **`FrameException` no longer escapes `TestChannel.Run`.** It arrives as a `TestChannelException` with the same message, since both mean the same thing to a caller
+- **Test builds line-buffer stdout.** `runtime/suru_rt.c`'s constructor calls `setvbuf(stdout, NULL, _IOLBF, 0)`, because a stdout that is a pipe is fully buffered, and a program killed at the deadline would take its last lines down with the buffer. Production builds never link the shim and keep full buffering. The `hang` fixture now prints before its loop, and `TestChannelTests` asserts that the line survives the kill. A C child that prints without `fflush` and then stalls proves it fails without the `setvbuf`
+
+### Added — timeouts and crashed runs are documented
+- **`doc/testing.md` has a "When a run does not finish" section**: `--timeout` and `--connect-timeout` with their defaults, what a killed run prints (its output, then one sentence, no summary, a non-zero exit, and the source unwritten), what a crashed run prints (the summary, reported directives annotated, the rest blanked rather than `undefined`, and why), and the apport caveat (a core-dumping crash can be held past the default deadline and read as a timeout). That was the last open item of Phase A in `doc/RD/todo_test.md`
+
 ### Fixed — a child that sent garbage was left running
 - **`TestChannel` now kills the child on any failure, not only at the run deadline.** A frame error (`FrameException`), or a channel that ended mid-frame, used to end the read with the child still alive. A program that sent garbage and kept running then outlived the run that started it
 

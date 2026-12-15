@@ -13,4 +13,12 @@ namespace Suru.Compiler.Testing;
 /// would be the compiler stating as fact something it does not know.
 /// </para>
 /// </summary>
-public sealed class TestChannelException(string message) : Exception(message);
+/// <param name="message">The sentence to show.</param>
+/// <param name="output">
+/// What the program printed before the run failed. A run that broke has no results, but what it
+/// printed is still the best clue to why it broke — a program that hung shows how far it got.
+/// </param>
+public sealed class TestChannelException(string message, string output = "") : Exception(message)
+{
+    public string Output { get; } = output;
+}

@@ -12,9 +12,10 @@ public sealed record FixtureTestRun(TestResult Result, string Source, string Sou
 
 /// <summary>
 /// A fixture put through <c>suru test</c> where the run itself failed, with the source as that
-/// run left it — which, for a run that failed, should be exactly as it was.
+/// run left it — which, for a run that failed, should be exactly as it was — and what the
+/// program printed before it failed.
 /// </summary>
-public sealed record FailedTestRun(IReadOnlyList<string> Errors, string Source);
+public sealed record FailedTestRun(IReadOnlyList<string> Errors, string Source, string Output);
 
 [CollectionDefinition("Integration")]
 public class IntegrationCollection : ICollectionFixture<CompiledFixtures> { }
@@ -118,7 +119,7 @@ public sealed class CompiledFixtures : IDisposable
             throw new InvalidOperationException(
                 $"Fixture '{name}' was expected to fail its test run, but the run succeeded.");
 
-        return new FailedTestRun(result.Errors, File.ReadAllText(sourcePath));
+        return new FailedTestRun(result.Errors, File.ReadAllText(sourcePath), result.Output);
     }
 
     /// <summary>Locates a fixture's source, for tests that drive the compiler themselves.</summary>

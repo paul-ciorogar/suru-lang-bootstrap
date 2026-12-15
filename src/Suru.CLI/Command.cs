@@ -65,6 +65,9 @@ public sealed class TestCommand(string sourcePath, Dump dump, TestOptions timeou
 
         if (run.Errors.Count > 0)
         {
+            // A run that started and then failed still printed something, and how far it got
+            // is the first clue to why it failed. Empty for a program that never compiled.
+            Console.Write(run.Output);
             foreach (var error in run.Errors)
                 Console.Error.WriteLine($"error: {error}");
             return 1;

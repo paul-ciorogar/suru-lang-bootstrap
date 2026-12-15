@@ -55,6 +55,10 @@ public sealed class TestResult
 
     public static TestResult Fail(string error) => Fail([error]);
 
+    /// <summary>A run that started and then failed, with what it printed before it did.</summary>
+    public static TestResult Fail(string error, string output) =>
+        new() { Errors = [error], Output = output };
+
     internal static TestResult Ran(
         string output, int exitCode, IReadOnlyList<string> failures,
         int passed, int views, int undefined, bool crashed, int unreported) =>

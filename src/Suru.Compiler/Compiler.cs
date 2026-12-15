@@ -52,20 +52,29 @@ public class Compiler
         if (!result.Success || module is null)
             return TestResult.Fail(result.Errors);
 
+        // Channel sentences are passed on verbatim: they are written to be read, and a
+        // 'Could not run …:' prefix would only get in the way.
+        ChannelRun run;
         try
         {
-            var run = TestChannel.Run(result.OutputPath!, options);
-            return TestRun.Report(module, _sourcePath, run);
+            run = TestChannel.Run(result.OutputPath!, options);
         }
-        catch (Exception ex) when (ex is TestChannelException or FrameException)
+        catch (TestChannelException ex)
         {
-            // Verbatim: these sentences are written to be read, and a 'Could not run …:' prefix
-            // would only get in the way.
-            return TestResult.Fail(ex.Message);
+            return TestResult.Fail(ex.Message, ex.Output);
         }
         catch (Exception ex)
         {
             return TestResult.Fail($"Could not run {result.OutputPath}: {ex.Message}");
+        }
+
+        try
+        {
+            return TestRun.Report(module, _sourcePath, run);
+        }
+        catch (TestChannelException ex)
+        {
+            return TestResult.Fail(ex.Message, run.Output);
         }
     }
 

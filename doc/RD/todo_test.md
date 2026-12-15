@@ -15,7 +15,7 @@ below lands, those are where its behaviour gets written down.
 | Part | State | Section |
 |---|---|---|
 | `#mock` / `#view` / `#assert`, test mode, annotation | built | [The directives](#the-directives) |
-| Records over a unix socket, framed protocol, crash vs `undefined` | built, 1 item left | [Phase A](#phase-a--one-shot-over-the-socket) |
+| Records over a unix socket, framed protocol, crash vs `undefined` | built | [Phase A](#phase-a--one-shot-over-the-socket) |
 | `#mock f()`: mocking a function call | decided, not built | [Phase C](#phase-c--mocking-a-function-call) |
 | Tests on functions, `undefined` as a value, the spec file | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
@@ -361,10 +361,14 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
       That is past the default 1000 ms deadline, so a real crash on such a host reads as a
       timeout.
 
-- [ ] **Documentation** *(~1h)* — `CHANGELOG.md`, `CLAUDE.md`, `doc/test-protocol.md` are done,
-      and `doc/testing.md` no longer describes the `\x1e` stdout channel. Still open:
-      - `doc/testing.md` does not mention `--timeout` / `--connect-timeout` or what a timed-out
-        or crashed run looks like to the user (blanked lines, the summary, the exit code).
+- [x] **Documentation** *(~1h)* — `CHANGELOG.md`, `CLAUDE.md`, `doc/test-protocol.md`, and
+      `doc/testing.md`, which no longer describes the `\x1e` stdout channel. *Done:*
+      `doc/testing.md`'s "When a run does not finish" covers both deadlines, a killed run and a
+      crashed run, and the apport caveat. Writing it turned up two losses, both fixed. First, a
+      channel failure threw away the program's stdout, so a run that hung showed nothing of how
+      far it got. `TestChannelException` now carries `Output`, and `suru test` prints it before
+      the error. Second, a stdout that is a pipe is fully buffered, so a killed program lost its
+      last lines anyway. The shim now line-buffers stdout in test builds.
 
       (The other two stale documents, `todo.md`'s stdout section and `rd_test.md`'s unticked
       list, were resolved by folding both notes into this one.)
@@ -1162,7 +1166,7 @@ Work items:
 
 ---
 
-**Phase A: 19 items, ~27 h** — 18 done. Left: `doc/testing.md`'s account of timeouts.
+**Phase A: 19 items, ~27 h** — all done.
 **Phase C: 5 items, ~7.5 h.** Lexical, one mock per call, decided. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
 **Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked

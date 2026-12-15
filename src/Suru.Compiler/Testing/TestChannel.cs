@@ -42,8 +42,10 @@ public static class TestChannel
     /// one is the classic deadlock.
     /// </para>
     /// </summary>
-    /// <exception cref="TestChannelException">The channel failed; the message says how.</exception>
-    /// <exception cref="FrameException">The channel said something that is not a frame.</exception>
+    /// <exception cref="TestChannelException">
+    /// The channel failed, or said something that is not a frame; the message says how, and
+    /// <see cref="TestChannelException.Output"/> holds what the program printed before it did.
+    /// </exception>
     public static ChannelRun Run(string executablePath, TestOptions options) =>
         Task.Run(() => RunAsync(executablePath, options)).GetAwaiter().GetResult();
 
@@ -64,11 +66,30 @@ public static class TestChannel
 
             using var process = Start(executablePath, socketPath);
 
+            // Read for the child's whole life and under no deadline, so a run that fails still
+            // hands back what it printed up to the failure.
+            var output = process.StandardOutput.ReadToEndAsync();
+
             // Started with the child, so the deadline measures the child's life, not our setup.
             connect.CancelAfter(options.Connect);
 
-            using var channel = await Accept(accepting, process, options);
-            return await Drain(channel, process, options);
+            try
+            {
+                using var channel = await Accept(accepting, process, options);
+                return await Drain(channel, process, output, options);
+            }
+            catch (Exception ex) when (ex is TestChannelException or FrameException)
+            {
+                // A run we have stopped listening to must not outlive us, and killing it is also
+                // what closes the pipe the output is still being read from.
+                Kill(process);
+                throw new TestChannelException(ex.Message, await Collected(output));
+            }
+            catch
+            {
+                Kill(process);
+                throw;
+            }
         }
         finally
         {
@@ -128,7 +149,6 @@ public static class TestChannel
                     $"The program exited with {process.ExitCode} without ever connecting to " +
                     "the test channel.");
 
-            Kill(process);
             throw new TestChannelException(
                 $"The program did not reach the test channel within " +
                 $"{options.Connect.TotalMilliseconds:0}ms. Raise it with --connect-timeout=<ms>.");
@@ -143,37 +163,47 @@ public static class TestChannel
     /// the one it is no longer writing.
     /// </para>
     /// </summary>
-    private static async Task<ChannelRun> Drain(Socket channel, Process process, TestOptions options)
+    private static async Task<ChannelRun> Drain(
+        Socket channel, Process process, Task<string> output, TestOptions options)
     {
         using var deadline = new CancellationTokenSource(options.Run);
 
         var frames = ReadFrames(channel, deadline.Token);
-        var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
         var exited = process.WaitForExitAsync(deadline.Token);
 
         try
         {
-            await Task.WhenAll(frames, output, exited);
+            // The output is awaited under the deadline too, though it was started without one:
+            // a run is not over until its stdout is.
+            await Task.WhenAll(frames, output.WaitAsync(deadline.Token), exited);
         }
         catch (OperationCanceledException)
         {
-            // Killing it closes our end under a child that may be mid-write. The shim ignores
-            // SIGPIPE for exactly this: a harness that has gone away must not kill the child
-            // with a signal the driver would then read as a crash.
-            Kill(process);
+            // The caller kills it, which closes our end under a child that may be mid-write. The
+            // shim ignores SIGPIPE for exactly this: a harness that has gone away must not kill
+            // the child with a signal the driver would then read as a crash.
             throw new TestChannelException(
                 $"The program connected but did not finish within " +
                 $"{options.Run.TotalMilliseconds:0}ms, and was killed. Raise it with --timeout=<ms>.");
         }
-        catch
-        {
-            // A channel that said something unreadable ends the read, not the child. A run we
-            // have stopped listening to must not outlive us.
-            Kill(process);
-            throw;
-        }
 
         return new ChannelRun(await frames, await output, process.ExitCode);
+    }
+
+    /// <summary>
+    /// The output of a child that has just been killed. Bounded all the same: a grandchild that
+    /// inherited the pipe could hold it open, and a missing clue must never cost a hang.
+    /// </summary>
+    private static async Task<string> Collected(Task<string> output)
+    {
+        try
+        {
+            return await output.WaitAsync(TimeSpan.FromSeconds(1));
+        }
+        catch (TimeoutException)
+        {
+            return "";
+        }
     }
 
     private static async Task<IReadOnlyList<Frame>> ReadFrames(Socket channel, CancellationToken token)

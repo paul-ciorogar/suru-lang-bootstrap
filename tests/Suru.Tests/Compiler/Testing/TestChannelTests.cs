@@ -51,6 +51,77 @@ public class TestChannelTests : IClassFixture<CChildren>
             _fixtures.GetFailedTestRun("hang", Hang).Source);
     }
 
+    /// <summary>
+    /// The Suru end of the line-buffered stdout: the program's 'printLn' ran before the loop,
+    /// and a killed process takes a full buffer down with it.
+    /// </summary>
+    [Fact]
+    public void AKilledRunStillShowsWhatTheProgramPrinted()
+    {
+        Assert.Equal("1\n", _fixtures.GetFailedTestRun("hang", Hang).Output);
+    }
+
+    [Fact]
+    public void AStalledRunCarriesWhatItPrinted()
+    {
+        var child = _children.Build("prints-then-stalls", """
+            int main(void)
+            {
+                printf("before\n");
+                fflush(stdout);
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                sleep(30);
+                return 0;
+            }
+            """);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, Hang));
+        Assert.Equal(
+            "The program connected but did not finish within 200ms, and was killed. Raise it with --timeout=<ms>.",
+            error.Message);
+        Assert.Equal("before\n", error.Output);
+    }
+
+    /// <summary>
+    /// No <c>fflush</c>: the shim's line buffering is what gets the line out of a process that is
+    /// then killed. Without it the line dies in a full buffer.
+    /// </summary>
+    [Fact]
+    public void TheShimLineBuffersStdout()
+    {
+        var child = _children.Build("prints-unflushed-then-stalls", """
+            int main(void)
+            {
+                printf("unflushed\n");
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                sleep(30);
+                return 0;
+            }
+            """);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, Hang));
+        Assert.Equal("unflushed\n", error.Output);
+    }
+
+    [Fact]
+    public void AFrameErrorCarriesWhatTheProgramPrinted()
+    {
+        var child = _children.Build("prints-then-garbage", """
+            int main(void)
+            {
+                int fd;
+                printf("before\n");
+                fflush(stdout);
+                fd = connect_channel();
+                write(fd, "garbage\n", 8);
+                return 0;
+            }
+            """, withShim: false);
+
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, TestOptions.Default));
+        Assert.Equal("before\n", error.Output);
+    }
+
     [Fact]
     public void AProgramThatExitsWithoutConnectingSaysSo()
     {
@@ -162,7 +233,7 @@ public class TestChannelTests : IClassFixture<CChildren>
             }
             """, withShim: false);
 
-        var error = Assert.Throws<FrameException>(() => TestChannel.Run(child, TestOptions.Default));
+        var error = Assert.Throws<TestChannelException>(() => TestChannel.Run(child, TestOptions.Default));
         Assert.Equal(
             "the test channel sent a frame that does not begin with 'Content-Length:'",
             error.Message);
@@ -215,7 +286,7 @@ public class TestChannelTests : IClassFixture<CChildren>
             }
             """, withShim: false);
 
-        Assert.Throws<FrameException>(() => TestChannel.Run(child, TestOptions.Default));
+        Assert.Throws<TestChannelException>(() => TestChannel.Run(child, TestOptions.Default));
 
         var pid = int.Parse(File.ReadAllText(child + ".pid"));
         Assert.True(Gone(pid, TimeSpan.FromSeconds(2)), $"the child {pid} is still running");

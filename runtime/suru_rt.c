@@ -56,6 +56,14 @@ __attribute__((constructor)) static void suru_rt_open(void)
     struct sockaddr_un addr;
     int fd;
 
+    /*
+     * A test run can end at the harness's hand — a deadline, a crash — and a stdout that is a
+     * pipe is fully buffered, so whatever the program printed last would die in the buffer
+     * with it. Line buffering hands each printLn over as it happens. A production build keeps
+     * full buffering: it never links this file.
+     */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     path = getenv(SURU_CHANNEL_ENV);
     if (path == NULL || *path == '\0')
         return;

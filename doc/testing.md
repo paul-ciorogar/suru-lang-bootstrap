@@ -264,6 +264,73 @@ written into your source, which is where they are meant to be read.
 How the running program tells the compiler what its directives saw is not something you write
 or read yourself, but it is written down: see [the test protocol](test-protocol.md).
 
+## When a run does not finish
+
+A test run answers to two deadlines, because a program that never started reporting and a
+program that never stopped are different failures with different causes:
+
+| Flag | Default | How long the program has |
+| --- | --- | --- |
+| `--connect-timeout=<ms>` | 200 | to start reporting at all |
+| `--timeout=<ms>` | 1000 | to finish, once it has started reporting |
+
+```bash
+suru test --timeout=5000 slow.suru
+```
+
+Both apply only to `suru test`. `suru build` rejects them, since nothing is run.
+
+**A program that runs out of time is killed.** You see what it printed up to that point, then
+one sentence saying which deadline it missed:
+
+```suru
+fn main() void {
+  let x i64: 1
+  #view x:
+  printLn(x)
+  while true { }
+}
+```
+
+```
+1
+error: The program connected but did not finish within 1000ms, and was killed. Raise it with --timeout=<ms>.
+```
+
+There is no summary line, `suru test` exits non-zero, and **the source file is left exactly as
+it was**. The `#view` above did report before the loop, and its line is still not written. A
+run that broke has no results to trust, and writing part of them would make the file claim
+more than the run knows. The same goes for every other way the harness can lose touch with the
+program, such as one that exits before it starts reporting. Each has a sentence of its own,
+always after whatever the program printed.
+
+**A program that dies on the way is a crash**, and it is reported differently. It had started
+reporting, so what it reported before it died is real and gets written. The directives it never
+reached are **blanked**, not written `undefined`:
+
+```suru
+#view a: 7
+#view b:
+```
+
+`undefined` means "the run finished and never got here", which is exactly what is not known
+after a crash. A blank line says only that nothing is known, and it does not leave a stale
+value from an earlier run looking confirmed. The summary is printed, followed by what went
+wrong:
+
+```
+1 passed, 0 failed, 0 undefined, 1 view written to hello.suru
+error: the run did not finish: the program stopped before 1 directive reported
+error: the program exited with 137
+```
+
+(Illustrative: nothing in Suru can crash a program on purpose yet.)
+
+On a machine with a crash reporter, such as apport on Ubuntu, a crash that dumps core can be held
+open while the reporter looks at it, and on a slow day that is longer than the 1000 ms default.
+Such a crash shows up as a timeout. If a run you expect to crash reports a timeout instead,
+raise `--timeout` and run it again.
+
 ## Directives the run never reached
 
 A directive inside an [`if`](control-flow.md) arm is an ordinary statement of that arm: it obeys
