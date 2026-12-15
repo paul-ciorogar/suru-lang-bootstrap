@@ -508,10 +508,9 @@ Three forms, each a single line like every other directive:
       `<- #mock (3,3) value`. A constant named with `()` reads `'x' is not a function`, the
       wording a call uses, since the list above has none for it. A mock whose kind or value is
       wrong is still left pending, so its call does not also report "covers no call". The cases
-      are in `MockCallSemanticTests`. Until the Codegen item lands, codegen throws
-      `function mocks are not emitted yet` at the mock.
+      are in `MockCallSemanticTests`.
 
-- [ ] **Codegen** *(~1.5h)* — test mode only, since production never lexes the line. A
+- [x] **Codegen** *(~1.5h)* — test mode only, since production never lexes the line. A
       `: <expr>` mock is emitted at its line as an `alloca` in `entry` plus a `store` of the
       value, exactly like a `let`. A call resolved to it emits its arguments, then a load of
       that slot, and no call instruction. A call resolved to a `skip` emits its arguments and
@@ -521,8 +520,14 @@ Three forms, each a single line like every other directive:
 
       *Done when:* `--dump-llvm` of a production build of the fixture is byte-identical with and
       without the mock lines, and `TryVerify` passes in test mode.
+      *Done:* `FunctionEmitter.EmitMockCall` stores the value into an `f.mock` slot, which is
+      recorded in the emitter's `_mockSlots`, keyed by the directive. The emitter is per
+      function, and so is a mock's reach. `EmitCall` switches on `CallExpression.Mock` after the
+      arguments. The byte-identity check is
+      `DumpIntegrationTests.FunctionMocksLeaveAProductionBuildUntouched`, and `TryVerify` in test
+      mode is the fixture's test run.
 
-- [ ] **Fixture** *(~1.5h)* — `tests/fixtures/mock-function/main.suru` with:
+- [x] **Fixture** *(~1.5h)* — `tests/fixtures/mock-function/main.suru` with:
       - the example above: a mocked call, a `pass` call and an uncovered call to the same
         function
       - two mocks above `f() + f()`, and two above `f(f())`, showing the matching order
@@ -540,6 +545,10 @@ Three forms, each a single line like every other directive:
       only call is after its block ends, are `SemanticTests` cases, not fixtures.
 
       Run through `GetTestRun` twice; the second run re-parses what the first wrote.
+      *Done:* every case above is in the fixture, with values chosen so that a mocked call and a
+      real call differ. In the matching-order case, `f() - f()` stands in for `f() + f()`,
+      because a sum reads the same in either order. `MockFunctionTests` checks both builds'
+      stdout, each `#view`, and that annotating twice gives the same source.
 
 - [ ] **Docs** *(~1h)* — a `#mock` subsection in `doc/testing.md` for function mocks, and the
       directive table in [The directives](#the-directives), `CHANGELOG.md`, and `CLAUDE.md`'s mention of
@@ -1104,7 +1113,7 @@ Work items:
       `ViewDirective` with a step. `N` must be a positive integer literal. Whole-dump cases in
       `DirectiveTests`, including `#view - step-3` being rejected.
 - [ ] **Analyze** *(~0.5h)* — the step-outside-a-loop error, asserted whole in `SemanticTests`.
-- [ ] **Codegen** *(~1.5h)* — the counter `alloca`, the increment, the compare, and the branch
+- [x] **Codegen** *(~1.5h)* — the counter `alloca`, the increment, the compare, and the branch
       around the frame. *Done when:* production `--dump-llvm` is byte-identical with and without
       the lines.
 - [ ] **Fixture and docs** *(~1.5h)* — a loop with steps 1–3 where step 3 is never reached, a

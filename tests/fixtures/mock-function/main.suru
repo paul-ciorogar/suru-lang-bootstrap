@@ -1,0 +1,110 @@
+// A function mock covers exactly one call: the next call to that function written below it, in
+// the function the mock is written in. Every value here differs from what the real function
+// returns, so each line shows which of the two ran.
+
+fn unitCost() i64 {
+  return 3
+}
+
+fn two() i64 {
+  return 2
+}
+
+fn inc(n i64) i64 {
+  return n + 1
+}
+
+// A value mock, a 'pass' call and an uncovered call to the same function.
+fn price(qty i64) i64 {
+  #mock unitCost(): 5
+  let total i64: qty * unitCost()
+  #view total: 15
+  #mock unitCost() pass
+  #view qty * unitCost(): 9
+  return total + unitCost()
+}
+
+// Several pending mocks are taken in the order they were written, by calls in the order they are
+// evaluated: left before right, and an argument before the call it is passed to.
+fn order() void {
+  #mock two(): 10
+  #mock two(): 20
+  #view two() - two(): -10
+  #mock inc(): 100
+  #mock inc(): 200
+  #view inc(inc(1)): 200
+}
+
+// A call in a loop is one written call, so its mock covers every pass.
+fn loop() i64 {
+  let total i64: 0
+  let i i64: 0
+  #mock two(): 5
+  while i < 3 {
+    total: total + two()
+    i: i + 1
+  }
+  #view total: 15
+  return total
+}
+
+// One mock covers the 'then' call; the 'else' call is the next one written, and stays uncovered.
+fn pick(c bool) i64 {
+  #mock two(): 7
+  if c {
+    return two()
+  } else {
+    return two()
+  }
+}
+
+// Called from 'main' right after 'main' mocks 'two': the mock does not reach in here.
+fn helper() i64 {
+  let r i64: two()
+  #view r: 2
+  return r
+}
+
+fn noisy(n i64) i64 {
+  #view n: 4
+  return n * 2
+}
+
+// The arguments of a mocked call still run, directives and all.
+fn sideEffects() i64 {
+  #mock inc(): 0
+  return inc(noisy(4))
+}
+
+// Mocked inside its own body, the recursive call is replaced.
+fn fact(n i64) i64 {
+  if n <= 1 {
+    return 1
+  }
+  #mock fact(): 10
+  return n * fact(n - 1)
+}
+
+fn log(n i64) void {
+  #view n: 1
+}
+
+// Only the uncovered call reaches the '#view' in 'log'.
+fn logs() void {
+  log(1)
+  #mock log() skip
+  log(2)
+}
+
+fn main() void {
+  printLn(price(3))
+  order()
+  printLn(loop())
+  printLn(pick(true))
+  printLn(pick(false))
+  printLn(sideEffects())
+  printLn(fact(4))
+  logs()
+  #mock two(): 50
+  printLn(two() + helper())
+}

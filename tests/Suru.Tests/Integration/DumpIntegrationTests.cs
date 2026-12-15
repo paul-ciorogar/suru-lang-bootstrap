@@ -142,10 +142,28 @@ public class DumpIntegrationTests : IDisposable
         Assert.DoesNotContain("= or i1", dump);
     }
 
-    private string Compile(Dump stages, string fixture = "print")
+    [Fact]
+    public void FunctionMocksLeaveAProductionBuildUntouched()
+    {
+        var fixture = CompiledFixtures.FixturePath("mock-function");
+
+        // Its own directory, so the copy's build lands apart from the fixture's.
+        var unmockedDir = Path.Combine(_buildDir, "unmocked");
+        Directory.CreateDirectory(unmockedDir);
+        var unmocked = Path.Combine(unmockedDir, "main.suru");
+        File.WriteAllLines(unmocked, File.ReadAllLines(fixture)
+            .Where(line => !line.TrimStart().StartsWith("#mock", StringComparison.Ordinal)));
+
+        Assert.Equal(CompilePath(Dump.Llvm, unmocked), CompilePath(Dump.Llvm, fixture));
+    }
+
+    private string Compile(Dump stages, string fixture = "print") =>
+        CompilePath(stages, CompiledFixtures.FixturePath(fixture));
+
+    private string CompilePath(Dump stages, string path)
     {
         var writer = new StringWriter();
-        var compiler = new SuruCompiler(CompiledFixtures.FixturePath(fixture), new DumpOptions(stages, writer));
+        var compiler = new SuruCompiler(path, new DumpOptions(stages, writer));
 
         var result = compiler.Compile(_buildDir);
 

@@ -38,6 +38,15 @@ public sealed partial class CodeGenerator
         private readonly LLVMValueRef _function;
         private readonly LLVMBasicBlockRef _body;
 
+        /// <summary>
+        /// The slot each <c>#mock f(): &lt;value&gt;</c> stored its value into, for the call it
+        /// covers to load. Per emitter because a mock only ever covers a call in its own function,
+        /// and keyed by the directive rather than declared in the scope stack, where it would
+        /// collide with <c>f</c> itself.
+        /// </summary>
+        private readonly Dictionary<MockCallDirective, LLVMValueRef> _mockSlots =
+            new(ReferenceEqualityComparer.Instance);
+
         public FunctionEmitter(CodeGenerator generator, LLVMValueRef function)
         {
             _generator = generator;
@@ -178,11 +187,9 @@ public sealed partial class CodeGenerator
                     // A mock is an assignment; only the lexer's build mode makes it test-only.
                     _builder.BuildStore(EmitExpr(mock.Value), _generator.Variable(mock.Name).Slot);
                     break;
-                // TODO(Phase C, Codegen, doc/RD/todo_test.md): emit the mock and the calls it
-                // covers. Thrown here, at the mock, because each call it covers would otherwise
-                // be emitted as an ordinary call.
-                case MockCallDirective:
-                    throw new CodegenException("function mocks are not emitted yet");
+                case MockCallDirective mockCall:
+                    EmitMockCall(mockCall);
+                    break;
                 case ViewDirective view:
                     EmitView(view);
                     break;
@@ -450,8 +457,31 @@ public sealed partial class CodeGenerator
         }
 
         /// <summary>
+        /// A function mock's value, evaluated once where the mock is written, so the call it
+        /// covers reads the variables the mock saw, not whatever shadows them at the call. A
+        /// <c>skip</c> or <c>pass</c> has nothing to evaluate: the call it covers decides.
+        /// </summary>
+        private void EmitMockCall(MockCallDirective mock)
+        {
+            if (mock.Kind != MockKind.Value)
+                return;
+
+            var value = mock.Value
+                ?? throw new CodegenException($"value mock at {mock.Position} has no value");
+            var type = LlvmType(TypeOf(value));
+
+            var slot = _allocas.BuildAlloca(type, mock.Name + ".mock");
+            _builder.BuildStore(EmitExpr(value), slot);
+            _mockSlots[mock] = slot;
+        }
+
+        /// <summary>
         /// A call to a declared function, arguments evaluated left to right. A <c>void</c> call
         /// is left unnamed, because naming an instruction with no value is invalid IR.
+        /// <para>
+        /// The arguments run even when a mock covers the call, so a mock changes only the
+        /// function it names, never the side effects of what is passed to it.
+        /// </para>
         /// </summary>
         private LLVMValueRef EmitCall(CallExpression call)
         {
@@ -460,6 +490,22 @@ public sealed partial class CodeGenerator
             // Typed explicitly: BuildCall2 also has a span overload, and a collection expression
             // cannot choose between them.
             LLVMValueRef[] arguments = [.. call.Args.Select(EmitExpr)];
+
+            switch (call.Mock?.Kind)
+            {
+                case MockKind.Value:
+                    // A covered call sits below its mock in the same block or an inner one, so a
+                    // mock left unemitted as unreachable leaves its call unreachable too.
+                    var slot = _mockSlots.TryGetValue(call.Mock, out var found)
+                        ? found
+                        : throw new CodegenException(
+                            $"call at {call.Position} reached codegen before its mock at {call.Mock.Position}");
+                    return _builder.BuildLoad2(LlvmType(TypeOf(call)), slot, call.Name);
+                case MockKind.Skip:
+                    return default;
+                // TODO(Phase D, doc/RD/todo_test.md): a 'pass' call runs the live body and an
+                // uncovered one the inert body; until then both run the one body there is.
+            }
 
             if (TypeOf(call) == SuruType.Void)
             {
