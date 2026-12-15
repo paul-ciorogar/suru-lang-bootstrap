@@ -9,7 +9,7 @@ This is the feature the codebase has been building toward and explicitly deferri
 - The `TODO(scope-kinds)` design note at [ScopeStack.cs:14-35](../../src/Suru.Compiler/ScopeStack.cs#L14-L35) says a `Function` scope kind is the barrier that makes `break`-across-a-function-boundary impossible by construction, and to "add the member when functions exist, not before". Matching TODOs sit in both stages.
 - [CodeGenerator.cs:405-409](../../src/Suru.Compiler/Codegen/CodeGenerator.cs#L405-L409) and [expressions.md](../expressions.md) both state that `and`/`or` need no branching because no expression can have a side effect, and that "short-circuiting arrives with user-defined functions". A call is that side effect.
 - [control-flow.md](../control-flow.md): "There is no `return`, because there are no functions to return from."
-- [todo.md](todo.md) blocks `#spec`/`#save` on functions ("a test case is per-function; Suru has no functions") and blocks `undefined`-as-a-value on them ("no parameter can go unmocked without one").
+- [todo_test.md](todo_test.md) blocks `#spec`/`#save` on functions ("a test case is per-function; Suru has no functions") and blocks `undefined`-as-a-value on them ("no parameter can go unmocked without one").
 - [blocks.md](../blocks.md): "user-defined functions are still to come."
 
 **Outcome:** `fn` declarations with typed parameters and an always-written return type, `return`, direct calls including recursion and mutual recursion, short-circuiting `and`/`or`, and the scope-kinds refactor the codebase has been holding a place for.
@@ -368,7 +368,7 @@ Nothing else in `Testing/` changes: no protocol change, no shim change, no `Fram
 | [blocks.md](../blocks.md) | "user-defined functions are still to come" → a body **is** a block, except that it sees only its parameters |
 | [expressions.md](../expressions.md) | The Evaluation section — `and`/`or` now short-circuit |
 | [printing.md](../printing.md) | "`printLn` is the only function" → "the only **builtin**" |
-| [todo.md](todo.md) | Mark the `#spec`/`#save` per-function unit and `undefined`-from-unmocked-parameters as unblocked. Do not build them |
+| [todo_test.md](todo_test.md) | Mark the `#spec`/`#save` per-function unit and `undefined`-from-unmocked-parameters as unblocked. Do not build them |
 | [CLAUDE.md](../../CLAUDE.md) | The Project paragraph, and the Codegen paragraph's "everything is emitted into a single `main`" / "no function-declaration support yet". Also fix the stale `Parser.RequireLineToItself` reference — the method is `RequireNothingElseOnTheLine` |
 | [CHANGELOG.md](../../CHANGELOG.md) | `## [Unreleased]` entries, in the existing long-prose style including rejected alternatives |
 

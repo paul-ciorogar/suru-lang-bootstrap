@@ -97,8 +97,8 @@ literal need no escaping, no quoting rules, and no agreement about which of them
 
 And because of where the writer has to live. Nothing above has to write JSON *in C*: a field is
 a `vsnprintf` into scratch and three `memcpy`s. A JSON writer in the shim is real C to maintain
-forever, and [rd_test.md §2.3](../rd_test.md) already names it as the cost that buys least — the
-alternative there, "a separator-delimited payload with a length prefix", is exactly this format.
+forever, and buys the least of anything a protocol could add (see
+[RD/todo_test.md](RD/todo_test.md#the-transport-and-why)).
 
 ## Why `Content-Length` on top of already-measured fields
 
