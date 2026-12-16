@@ -36,7 +36,12 @@ public sealed record VariableSlot(LLVMValueRef Slot, LLVMTypeRef Type) : Binding
 /// The body whose directives run, in a test build, for a function the run makes live. A null
 /// handle otherwise; see <see cref="HasLive"/>.
 /// </param>
-public sealed record FunctionSymbol(LLVMValueRef Function, LLVMTypeRef Type, LLVMValueRef Live = default)
+/// <param name="LiveType">
+/// <paramref name="Live"/>'s type: every parameter and a non-<c>void</c> result carry a defined
+/// bit beside the value, which production code never sees.
+/// </param>
+public sealed record FunctionSymbol(
+    LLVMValueRef Function, LLVMTypeRef Type, LLVMValueRef Live = default, LLVMTypeRef LiveType = default)
     : Binding
 {
     public override bool SurvivesFunctionBoundary => true;

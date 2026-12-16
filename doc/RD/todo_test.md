@@ -223,7 +223,7 @@ makes a partial read at a buffer boundary a non-event, and it lets a reader skip
 | `assert` | `id`, `outcome` (`pass`/`fail`), `actual`, `expected` | outcome computed in the emitted code, not by comparing text |
 | `run-finished` | `run`, `exit` | the body ran to the end |
 | `overflow` | `key` | a field did not fit the shim's buffer; the payload was dropped |
-| `stopped` | `id`, `reason` | *Not built (D.2):* the run ended on purpose at directive or condition `id`. `reason` is `undefined-condition` (D.2) or `assert-failed` (fail-fast) |
+| `stopped` | `line`, `column`, `reason` | *Not built (D.2):* the run ended on purpose at the condition or assert at that position. `reason` is `undefined-condition` (D.2) or `assert-failed` (fail-fast) |
 
 `run-finished` is the point of the exercise on the reading side. Before it, `undefined` was
 inferred from the *absence* of a record, which cannot tell "the branch was not taken" from "the
@@ -712,12 +712,12 @@ Rules:
   comparison, `and`/`or`, call and directive has to respect that bit. It is test-only: inert
   bodies are production code and never see the tag, as required: a production layout must not
   gain a word for a feature production never sees. Where a tagged value meets untagged code, at a call
-  from a live body into an inert one, the call needs a rule (D.2).
+  from a live body into an inert one, the callee is not run (D.2).
 
 **What it does not need:** Phase B, modules, or any new C in the shim beyond reading one
-environment variable.
+environment variable and D.2's `suru_stop`.
 
-**Verdict: feasible, ~52.5 h, with no blocking unknowns.** The semantics that carried the risk
+**Verdict: feasible, ~54.5 h, with no blocking unknowns.** The semantics that carried the risk
 are decided (see "Decided"), including how `undefined` meets control flow. No question remains
 open.
 
@@ -812,7 +812,8 @@ any nested block, before the first statement that reads it.
       each declaring `h`) and checks the parameters. The read is reported at its position:
       `'price' is under test and reads its parameter 'qty' before mocking it; add '#mock qty: <value>' above it`.
       The wrapper passes zeros, which the rule guarantees are never read. A function declared in
-      unreachable code is now emitted too, so it can be selected.
+      unreachable code is now emitted too, so it can be selected. D.2's **Turn it on** removes
+      the rule.
 - [x] **Live and inert bodies** *(~4h)* — each function is emitted twice in test mode,
       `price.live` and `price`. Inert is the production emission with directives skipped (and a
       mocked constant loaded from its global, see "Mocking a constant" under Later). In a
@@ -870,37 +871,80 @@ The rules:
 - **`#assert` on it is a failure**, written `fail, got undefined`. Counting it as a pass would
   make an under-mocked test silently green, the one outcome worse than a red one.
 - **An undefined `if` or `while` condition stops the run** (below).
+- **`and`/`or` with an undefined left side is undefined, and the right side is not evaluated**
+  (*decided*). The right side's calls might not run in a real run, so running them would show
+  effects that may never happen.
+- **A call that production code would have to take an undefined argument does not run**
+  (*decided*). That means a call from a live body to an inert body, or to `printLn`, with any
+  undefined argument. Its arguments are still evaluated. A non-`void` call yields undefined, and
+  a `void` one is skipped **silently**: reporting it would need a runtime event and call-site
+  ids, and that is not worth building yet.
 
-- [ ] **Representation and operators** *(~4h)* — in a live body only, a value is `{ T, i1 }`.
-      Every unary and binary operator yields undefined if any operand is undefined, and this
-      includes `=`, which yields an undefined `bool`, not `false`. `and`/`or` with a defined
-      left side that decides the result do not look at the right side, exactly as today.
-      Constants and literals are always defined. An assignment or `#mock` of a defined value
-      makes a slot defined again. *Done when:* production `--dump-llvm` is byte-identical, and a
-      live body that never meets an undefined value computes the same results as its inert twin.
-- [ ] **Control flow on `undefined`** *(~2h)* — an `if` or `while` whose condition is undefined
-      **stops the run** there (*decided*). The emitted code calls the shim's `suru_stop(id,
-      reason)`, which sends a `stopped` event with the condition's id and the reason
-      `undefined-condition`, then ends the process with `exit(1)`, so `run-finished` is never
-      sent. `stopped` is the one way a run ends on purpose before its end, and fail-fast reuses
-      it with the reason `assert-failed` (see Later). The harness reports
-      `'price': the condition of this 'if' is undefined; mock 'n' to run past it`, naming the
-      unmocked parameters of the function under test, since they are the only source of
-      `undefined` yet. The directives after the stop are written `undefined`, as fail-fast would
-      leave them (see Later). Unlike a crash, the source **is** annotated, because everything up to
-      the stop is known. A stopped run counts as a **failed** test, so an under-mocked test is
-      never green, and it saves nothing. *Rejected:* running neither arm, which makes a `while`
-      loop vanish, and running both, which is meaningless once the arms assign.
-- [ ] **Calls** *(~1h)* — a `pass` call hands tagged arguments to the callee's live body. A call
-      to an inert body with any undefined argument yields undefined **without running the
-      callee**, because production code cannot hold the tag. A `void` callee is then not run,
-      and the run reports it in the summary as **skipped** rather than dropping it silently.
+The tasks are ordered so that `undefined` can occur only once everything that consumes it
+handles it. Until **Turn it on**, the D.1 parameter rule stays in place and the wrapper passes
+defined zeros, so each task before it lands with no change to any run's results.
+
+- [x] **Representation and operators** *(~4h)* — in a live body only, a value is `{ T, i1 }`.
+      Live bodies take their parameters and return their result tagged, and `let`, assignment,
+      `return` and mock slots carry the tag. Every unary and binary operator yields undefined if
+      any operand is undefined, and this includes `=`, which yields an undefined `bool`, not
+      `false`. `and`/`or` with a defined left side that decides the result do not look at the
+      right side, exactly as today. With an undefined left side the result is undefined and the
+      right side is not evaluated. Constants and literals are always defined. An assignment or
+      `#mock` of a defined value makes a slot defined again, and of an undefined one makes it
+      undefined. *Done when:* production `--dump-llvm` is byte-identical, and a live body that
+      never meets an undefined value computes the same results as its inert twin across the
+      existing fixtures.
+      *Done:* an expression yields a value and its defined bit, and the bit is the struct
+      `{ T, i1 }` only at a slot, a parameter, a result and a mock slot. So a live body takes and
+      returns tagged values (`price.live({ i64, i1 } %qty)`), the inert twin keeps the production
+      signature, and a `pass` call packs its arguments and unpacks its result. That part of
+      **Calls** was done here, since the IR is invalid without it. A constant `true` bit is dropped
+      rather than ANDed. An integer `/` or `%` divides by 1 when its divisor is undefined, so a
+      value that is not there cannot trap. The wrapper passes defined zeros until **Turn it on**.
+      `if`/`while` conditions, `printLn`, inert-call arguments and `#view`/`#assert` still read
+      the bare value, each until its own task below. `LiveBodyTests` runs eight fixtures'
+      `main` live and compares the output with production, and
+      `DumpIntegrationTests.ALiveBodyTakesAndReturnsTaggedValues` checks the signatures.
+- [ ] **Calls** *(~1h)* — (a `pass` call's tagged arguments and result came with the
+      representation.) A call to an inert body or to `printLn` with any undefined
+      argument evaluates its arguments and then **does not run the callee**, because production
+      code cannot hold the tag. A non-`void` call yields undefined. A `void` call is skipped
+      silently.
 - [ ] **Frames and annotations** *(~1.5h)* — a `view` frame can carry the value `undefined`, and
       `#view` writes it. An `#assert` with an undefined side is a **failure** (an under-mocked
       test must never be silently green), and is written
       `#assert(total, 50): fail, got undefined` (*decided*). An *unreached* assert keeps its plain
       `undefined`, which is neutral, so the two never share a spelling. `doc/test-protocol.md`
-      gains the `undefined` value and the `stopped` event.
+      gains the `undefined` value.
+- [ ] **Control flow on `undefined`** *(~2.5h)* — an `if` or `while` whose condition is undefined
+      **stops the run** there (*decided*). The emitted code calls the shim's `suru_stop(line,
+      column, reason)`, which sends a `stopped` event with the condition's position and the
+      reason `undefined-condition`, then ends the process with `exit(1)`, so `run-finished` is
+      never sent. The event carries a position rather than an id because only directives have
+      ids, and the `if` line is never annotated, so a position is all the diagnostic needs.
+      `stopped` is the one way a run ends on purpose before its end, and fail-fast reuses it with
+      the reason `assert-failed` (see Later). `doc/test-protocol.md` gains the event. The harness
+      reports `main.suru(4,3): 'price': the condition of this 'if' is undefined; mock 'n' to run past it`,
+      naming the parameters of the function under test that are read before any `#mock` directly
+      in its body. That is what D.1's `TestEntry.CheckParameters` computes today, returned as names
+      instead of errors. They are the only source of `undefined` yet. `TestRun` gets a
+      third ending besides finished and crashed: in a **stopped** run, every directive
+      that sent no frame is written `undefined`, as after `run-finished`, and every one that
+      did send a frame keeps its value. Unlike a crash, the source **is** annotated, because
+      everything up to the stop is known. `TestResult` records the stop. A stopped run counts as a
+      **failed** test without counting as crashed, so an under-mocked test is never green, and it
+      saves nothing. *Rejected:* running neither arm, which makes a `while` loop vanish, and
+      running both, which is meaningless once the arms assign.
+- [ ] **Turn it on** *(~2h)* — the wrapper passes every parameter of the function under test as
+      undefined, `{ 0, false }`, and the D.1 parameter rule is removed. `CheckParameters` survives
+      only as the source of the names in the stop diagnostic, and `TestEntryTests` changes to
+      match. A fixture, `tests/fixtures/undefined/`, run through `GetTestRun` twice: a parameter
+      left unmocked and viewed through an operator, an assert written `fail, got undefined`, an
+      inert call that is not run, `and` with an undefined left side, and a run stopped at an
+      `if`. Docs: `doc/testing.md` (the parameter rule becomes the `undefined` value, and the
+      stopped run), `CLAUDE.md` (the test-mode paragraph's parameter sentence and the
+      `TestEntry` wording), `CHANGELOG.md`.
 
 #### D.3 The spec file and `#save`
 
@@ -980,13 +1024,13 @@ The rules:
 
 - [ ] **Fixtures** *(~3h)* — `tests/fixtures/spec/`: a function with two saved tests, a callee
       passed live with `calledFrom` rows, a callee left inert, one `#mock` line that is a value
-      in one test and `pass` in another, a run stopped at an undefined `if` condition, a nested function tested
-      directly, a function under test with one parameter left `undefined`, a file with no spec
-      run on its working copies, and a stale spec. The rejections are `SemanticTests` cases, not fixtures. A
-      fixture's `.spec` is copied into the temp root together with its source.
-- [ ] **Docs** *(~2h)* — `doc/testing.md`: tests are functions, selection, `#save`, and the spec
-      file, `undefined` as a value, and the run that stops at an undefined condition. Remove
-      those items from its "Not yet supported" section.
+      in one test and `pass` in another, a nested function tested directly, a file with no spec
+      run on its working copies, and a stale spec. The `undefined` cases are D.2's fixture. The
+      rejections are `SemanticTests` cases, not fixtures. A fixture's `.spec` is copied into the
+      temp root together with its source.
+- [ ] **Docs** *(~1.5h)* — `doc/testing.md`: tests are functions, selection, `#save`, and the
+      spec file (D.2 documents `undefined` itself). Remove those items from its "Not yet
+      supported" section.
       `CHANGELOG.md`, and `CLAUDE.md`'s test-mode paragraph and commands.
 
 ### Decided
@@ -1006,8 +1050,11 @@ The rules:
 - **A file with no spec runs its working copies** and reports which asserts held and which failed.
 - **A function-mock column holds a literal or `"pass"`** (Change 8), so the live set is static
   per test, not per function. A passed callee may have directives of its own or none.
-- **An undefined `if` or `while` condition stops the run**, and the stopped test fails. A `void`
-  inert call skipped because of an undefined argument is reported as skipped.
+- **An undefined `if` or `while` condition stops the run**, and the stopped test fails. The
+  `stopped` event carries the condition's position, not an id.
+- **A call from a live body to an inert body or `printLn` with an undefined argument is not
+  run.** A non-`void` one yields undefined, and a `void` one is skipped silently.
+- **`and`/`or` with an undefined left side is undefined**, and the right side is not evaluated.
 - **An assert on an undefined value is written `fail, got undefined`**. An unreached assert keeps
   its plain `undefined`.
 - **In a file run, a function with saved tests runs only those.** Its working copy runs only
@@ -1094,8 +1141,8 @@ interim because it is the answer fail-fast also gives, so switching changes no p
 - **The whole test stops, not just the loop.** Stopping only the loop would invent a notion of
   "the current case" that nothing else in the language has.
 - **It reuses D.2's `stopped` event, with the reason `assert-failed`.** The assert's own frame is
-  sent first, so its line reads `fail, got 40` as today. Then `suru_stop(id, assert-failed)` sends
-  `stopped` and exits. Everything after it is written `undefined`, and a crash is still the run
+  sent first, so its line reads `fail, got 40` as today. Then `suru_stop(line, column, assert-failed)` sends
+  `stopped` and exits. Every directive that sent no frame is written `undefined`, and a crash is still the run
   with neither `stopped` nor `run-finished`.
 - **An assert on an undefined value stops the test too**, since it is a failure.
 - **The exit code is non-zero**, as for any failed assertion. The summary says the test stopped
@@ -1238,7 +1285,7 @@ Work items:
 **Phase A: 19 items, ~27 h** — all done.
 **Phase C: 5 items, ~7.5 h** — all done. Lexical, one mock per call. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
-**Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked
+**Phase D: 25 items, ~54.5 h.** Tests are functions, data lives in a spec, and unmocked
 parameters are `undefined`. No question remains open. D.1 (5 items, ~11 h) is done.
 **Phase B: 6 items, ~9.5 h.** After D. What is left of its payoff is the LSP's
 edit-without-`cc` loop.

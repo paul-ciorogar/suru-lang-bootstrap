@@ -54,6 +54,14 @@ public sealed partial class CodeGenerator
         private readonly Dictionary<MockCallDirective, LLVMValueRef> _mockSlots =
             new(ReferenceEqualityComparer.Instance);
 
+        /// <summary>
+        /// A value as an expression yields it. In a live body <see cref="Defined"/> is the
+        /// <c>i1</c> that says whether the value is known (D.2's <c>undefined</c>); in an inert
+        /// body it is a null handle, because production code has no such bit and none may be
+        /// emitted for it. A <c>void</c> expression is <c>default</c>.
+        /// </summary>
+        private readonly record struct Emitted(LLVMValueRef Raw, LLVMValueRef Defined = default);
+
         public FunctionEmitter(CodeGenerator generator, LLVMValueRef function, bool live)
         {
             _generator = generator;
@@ -113,7 +121,8 @@ public sealed partial class CodeGenerator
             for (var i = 0; i < declaration.Parameters.Count; i++)
             {
                 var parameter = declaration.Parameters[i];
-                var type = LlvmType(parameter.Type
+                // A live body's parameter arrives tagged, which is already its slot's type.
+                var type = SlotType(parameter.Type
                     ?? throw new CodegenException($"parameter '{parameter.Name}' at {parameter.Position} was never typed"));
 
                 var slot = _allocas.BuildAlloca(type, parameter.Name + ".addr");
@@ -163,7 +172,7 @@ public sealed partial class CodeGenerator
                     EmitLet(let);
                     break;
                 case AssignmentStatement assignment:
-                    _builder.BuildStore(EmitExpr(assignment.Value), _generator.Variable(assignment.Name).Slot);
+                    _builder.BuildStore(Pack(EmitExpr(assignment.Value)), _generator.Variable(assignment.Name).Slot);
                     break;
                 case BlockStatement block:
                     // A block is only a scope; any basic blocks belong to the 'if' around it. A
@@ -183,7 +192,7 @@ public sealed partial class CodeGenerator
                     if (returned.Value is null)
                         _builder.BuildRetVoid();
                     else
-                        _builder.BuildRet(EmitExpr(returned.Value));
+                        _builder.BuildRet(Pack(EmitExpr(returned.Value)));
                     break;
                 case IfStatement branch:
                     EmitIf(branch);
@@ -199,7 +208,7 @@ public sealed partial class CodeGenerator
                     break;
                 case MockDirective mock:
                     // A mock is an assignment, made only by a live body in a test build.
-                    _builder.BuildStore(EmitExpr(mock.Value), _generator.Variable(mock.Name).Slot);
+                    _builder.BuildStore(Pack(EmitExpr(mock.Value)), _generator.Variable(mock.Name).Slot);
                     break;
                 case MockCallDirective mockCall:
                     EmitMockCall(mockCall);
@@ -219,12 +228,12 @@ public sealed partial class CodeGenerator
         /// An expression's value, or a null value reference for one of type
         /// <see cref="SuruType.Void"/>.
         /// </summary>
-        private LLVMValueRef EmitExpr(Expression expression)
+        private Emitted EmitExpr(Expression expression)
         {
             switch (expression)
             {
                 case BoolLiteral or IntLiteral or FloatLiteral:
-                    return Literal(expression);
+                    return Known(Literal(expression));
                 case CallExpression { Name: "printLn", Args.Count: 1 } call:
                     EmitPrintLn(call);
                     return default;
@@ -233,9 +242,9 @@ public sealed partial class CodeGenerator
                 case IdentifierExpression identifier:
                     return _generator.Value(identifier.Name) switch
                     {
-                        VariableSlot variable =>
-                            _builder.BuildLoad2(variable.Type, variable.Slot, identifier.Name),
-                        ConstantSymbol constant => constant.Value,
+                        VariableSlot variable => Unpack(
+                            _builder.BuildLoad2(variable.Type, variable.Slot, identifier.Name), identifier.Name),
+                        ConstantSymbol constant => Known(constant.Value),
                         _ => throw new CodegenException($"'{identifier.Name}' is not a value"),
                     };
                 case BinaryExpression binary:
@@ -261,7 +270,7 @@ public sealed partial class CodeGenerator
         {
             // Read after the condition, because a short-circuiting 'and' in it emits blocks of
             // its own.
-            var condition = EmitExpr(branch.Condition);
+            var condition = EmitExpr(branch.Condition).Raw;
             var function = _builder.InsertBlock.Parent;
 
             var otherwise = branch.Else;
@@ -315,7 +324,7 @@ public sealed partial class CodeGenerator
             BranchTo(condBlock);
 
             _builder.PositionAtEnd(condBlock);
-            var condition = EmitExpr(loop.Condition);
+            var condition = EmitExpr(loop.Condition).Raw;
             _builder.BuildCondBr(condition, bodyBlock, endBlock);
 
             // Entered here rather than by the block case, because the scope's data is the loop's
@@ -401,42 +410,62 @@ public sealed partial class CodeGenerator
         private void EmitLet(LetStatement let)
         {
             var value = EmitExpr(let.Value);
-            var type = LlvmType(let.Value.Type
+            var type = SlotType(let.Value.Type
                 ?? throw new CodegenException($"binding '{let.Name}' at {let.Position} was never typed"));
 
             var slot = _allocas.BuildAlloca(type, let.Name);
-            _builder.BuildStore(value, slot);
+            _builder.BuildStore(Pack(value), slot);
             _generator._scopes.Declare(let.Name, new VariableSlot(slot, type));
         }
 
         /// <summary>
         /// Both operands are evaluated, except for <c>and</c> and <c>or</c>, which are sent off
         /// before either side is emitted: whether the right side runs at all is their meaning.
+        /// <para>
+        /// An operation on an undefined operand is undefined, a comparison included: an
+        /// undefined <c>=</c> is not <c>false</c>.
+        /// </para>
         /// </summary>
-        private LLVMValueRef EmitBinary(BinaryExpression binary)
+        private Emitted EmitBinary(BinaryExpression binary)
         {
             if (binary.Operator is BinaryOperator.And or BinaryOperator.Or)
                 return EmitShortCircuit(binary);
 
             var left = EmitExpr(binary.Left);
             var right = EmitExpr(binary.Right);
+            var defined = Both(left.Defined, right.Defined);
             var operandType = binary.Left.Type
                 ?? throw new CodegenException($"operand at {binary.Left.Position} was never typed");
 
             if (operandType == SuruType.F64)
-                return EmitFloatBinary(binary.Operator, left, right);
+                return new Emitted(EmitFloatBinary(binary.Operator, left.Raw, right.Raw), defined);
 
-            return binary.Operator switch
+            var raw = binary.Operator switch
             {
-                BinaryOperator.Add => _builder.BuildAdd(left, right),
-                BinaryOperator.Subtract => _builder.BuildSub(left, right),
-                BinaryOperator.Multiply => _builder.BuildMul(left, right),
+                BinaryOperator.Add => _builder.BuildAdd(left.Raw, right.Raw),
+                BinaryOperator.Subtract => _builder.BuildSub(left.Raw, right.Raw),
+                BinaryOperator.Multiply => _builder.BuildMul(left.Raw, right.Raw),
                 // Integer division truncates toward zero and yields an integer.
-                BinaryOperator.Divide => _builder.BuildSDiv(left, right),
-                BinaryOperator.Remainder => _builder.BuildSRem(left, right),
-                _ => _builder.BuildICmp(IntPredicate(binary.Operator), left, right),
+                BinaryOperator.Divide => _builder.BuildSDiv(left.Raw, Divisor(right)),
+                BinaryOperator.Remainder => _builder.BuildSRem(left.Raw, Divisor(right)),
+                _ => _builder.BuildICmp(IntPredicate(binary.Operator), left.Raw, right.Raw),
             };
+            return new Emitted(raw, defined);
         }
+
+        /// <summary>
+        /// An integer divisor that cannot trap for being undefined. An undefined value's bits
+        /// are whatever was there, zero included, and its quotient is thrown away anyway; a
+        /// defined zero still traps, exactly as in production.
+        /// </summary>
+        private LLVMValueRef Divisor(Emitted divisor) =>
+            !_live || IsTrue(divisor.Defined)
+                ? divisor.Raw
+                : _builder.BuildSelect(
+                    divisor.Defined,
+                    divisor.Raw,
+                    LLVMValueRef.CreateConstInt(LLVMTypeRef.Int64, 1ul, true),
+                    "divisor");
 
         /// <summary>
         /// <c>a and b</c> runs <c>b</c> only when <c>a</c> is true; <c>a or b</c> only when it
@@ -447,20 +476,33 @@ public sealed partial class CodeGenerator
         /// the operand started in: an operand that is itself an <c>and</c> ends in its own
         /// <c>.end</c> block, and a chain folds left, so that is the common case.
         /// </para>
+        /// <para>
+        /// An undefined left side cannot say whether the right side would run, so the right side
+        /// does not, and the result is undefined.
+        /// </para>
         /// </summary>
-        private LLVMValueRef EmitShortCircuit(BinaryExpression binary)
+        private Emitted EmitShortCircuit(BinaryExpression binary)
         {
             var isAnd = binary.Operator == BinaryOperator.And;
             var prefix = isAnd ? "and" : "or";
 
             var left = EmitExpr(binary.Left);
-            var leftBlock = _builder.InsertBlock;
-            var function = leftBlock.Parent;
+            var function = _builder.InsertBlock.Parent;
 
             var rhsBlock = function.AppendBasicBlock($"{prefix}.rhs");
             var endBlock = function.AppendBasicBlock($"{prefix}.end");
 
-            _builder.BuildCondBr(left, isAnd ? rhsBlock : endBlock, isAnd ? endBlock : rhsBlock);
+            if (!_live || IsTrue(left.Defined))
+                _builder.BuildCondBr(left.Raw, isAnd ? rhsBlock : endBlock, isAnd ? endBlock : rhsBlock);
+            else
+            {
+                var undecided = isAnd ? left.Raw : _builder.BuildNot(left.Raw);
+                _builder.BuildCondBr(
+                    _builder.BuildAnd(left.Defined, undecided, $"{prefix}.go"), rhsBlock, endBlock);
+            }
+
+            // Read after the branch, which may have needed instructions of its own.
+            var leftBlock = _builder.InsertBlock;
 
             _builder.PositionAtEnd(rhsBlock);
             var right = EmitExpr(binary.Right);
@@ -471,8 +513,16 @@ public sealed partial class CodeGenerator
             _builder.PositionAtEnd(endBlock);
             var phi = _builder.BuildPhi(LLVMTypeRef.Int1, prefix);
             var skipped = LLVMValueRef.CreateConstInt(LLVMTypeRef.Int1, isAnd ? 0ul : 1ul, false);
-            phi.AddIncoming([skipped, right], [leftBlock, rightBlock], 2);
-            return phi;
+            phi.AddIncoming([skipped, right.Raw], [leftBlock, rightBlock], 2);
+
+            if (!_live || (IsTrue(left.Defined) && IsTrue(right.Defined)))
+                return Known(phi);
+
+            // The edge from the left side carries its own bit: true when it decided the result,
+            // false when it was undefined.
+            var defined = _builder.BuildPhi(LLVMTypeRef.Int1, $"{prefix}.defined");
+            defined.AddIncoming([left.Defined, right.Defined], [leftBlock, rightBlock], 2);
+            return new Emitted(phi, defined);
         }
 
         private LLVMValueRef EmitFloatBinary(BinaryOperator op, LLVMValueRef left, LLVMValueRef right) =>
@@ -492,15 +542,16 @@ public sealed partial class CodeGenerator
                 _ => throw new CodegenException($"cannot apply operator '{Operators.Text(op)}' to 'f64'"),
             };
 
-        private LLVMValueRef EmitUnary(UnaryExpression unary)
+        private Emitted EmitUnary(UnaryExpression unary)
         {
             var operand = EmitExpr(unary.Operand);
-            return unary.Operator switch
+            var raw = unary.Operator switch
             {
-                UnaryOperator.Not => _builder.BuildNot(operand),
-                _ when unary.Operand.Type == SuruType.F64 => _builder.BuildFNeg(operand),
-                _ => _builder.BuildNeg(operand),
+                UnaryOperator.Not => _builder.BuildNot(operand.Raw),
+                _ when unary.Operand.Type == SuruType.F64 => _builder.BuildFNeg(operand.Raw),
+                _ => _builder.BuildNeg(operand.Raw),
             };
+            return new Emitted(raw, operand.Defined);
         }
 
         /// <summary>
@@ -515,10 +566,10 @@ public sealed partial class CodeGenerator
 
             var value = mock.Value
                 ?? throw new CodegenException($"value mock at {mock.Position} has no value");
-            var type = LlvmType(TypeOf(value));
+            var type = SlotType(TypeOf(value));
 
             var slot = _allocas.BuildAlloca(type, mock.Name + ".mock");
-            _builder.BuildStore(EmitExpr(value), slot);
+            _builder.BuildStore(Pack(EmitExpr(value)), slot);
             _mockSlots[mock] = slot;
         }
 
@@ -534,14 +585,16 @@ public sealed partial class CodeGenerator
         /// The arguments run even when a mock covers the call, so a mock changes only the
         /// function it names, never the side effects of what is passed to it.
         /// </para>
+        /// <para>
+        /// Only a live body's values carry a defined bit, so a <c>pass</c> hands its arguments
+        /// over tagged and takes its result back tagged, and every other call passes the bare
+        /// values production code expects.
+        /// </para>
         /// </summary>
-        private LLVMValueRef EmitCall(CallExpression call)
+        private Emitted EmitCall(CallExpression call)
         {
             var function = _generator.Function(call.Name);
-
-            // Typed explicitly: BuildCall2 also has a span overload, and a collection expression
-            // cannot choose between them.
-            LLVMValueRef[] arguments = [.. call.Args.Select(EmitExpr)];
+            var arguments = call.Args.Select(EmitExpr).ToList();
 
             // A mock belongs to the test, so only a live body honours one.
             var mock = _live ? call.Mock : null;
@@ -556,7 +609,7 @@ public sealed partial class CodeGenerator
                         ? found
                         : throw new CodegenException(
                             $"call at {call.Position} reached codegen before its mock at {mock.Position}");
-                    return _builder.BuildLoad2(LlvmType(TypeOf(call)), slot, call.Name);
+                    return Unpack(_builder.BuildLoad2(SlotType(TypeOf(call)), slot, call.Name), call.Name);
                 case MockKind.Skip:
                     return default;
                 case MockKind.Pass:
@@ -568,13 +621,23 @@ public sealed partial class CodeGenerator
                     break;
             }
 
+            var passed = mock?.Kind == MockKind.Pass;
+            var type = passed ? function.LiveType : function.Type;
+
+            // Typed explicitly: BuildCall2 also has a span overload, and a collection expression
+            // cannot choose between them.
+            LLVMValueRef[] values = passed
+                ? [.. arguments.Select(Pack)]
+                : [.. arguments.Select(argument => argument.Raw)];
+
             if (TypeOf(call) == SuruType.Void)
             {
-                _builder.BuildCall2(function.Type, target, arguments, "");
+                _builder.BuildCall2(type, target, values, "");
                 return default;
             }
 
-            return _builder.BuildCall2(function.Type, target, arguments, call.Name);
+            var result = _builder.BuildCall2(type, target, values, call.Name);
+            return passed ? Unpack(result, call.Name) : Known(result);
         }
 
         /// <summary>
@@ -584,7 +647,7 @@ public sealed partial class CodeGenerator
         private void EmitPrintLn(CallExpression call)
         {
             var arg = call.Args[0];
-            var value = EmitExpr(arg);
+            var value = EmitExpr(arg).Raw;
             if (_live && call.Mock?.Kind == MockKind.Skip)
                 return;
 
@@ -594,7 +657,7 @@ public sealed partial class CodeGenerator
 
         private void EmitView(ViewDirective view)
         {
-            var (format, argument) = Render(EmitExpr(view.Subject), TypeOf(view.Subject));
+            var (format, argument) = Render(EmitExpr(view.Subject).Raw, TypeOf(view.Subject));
 
             WriteFrame(Frame.View,
                 ("id", "%d", Int32(view.Id)),
@@ -610,8 +673,8 @@ public sealed partial class CodeGenerator
         private void EmitAssert(AssertDirective assert)
         {
             var type = TypeOf(assert.Actual);
-            var actual = EmitExpr(assert.Actual);
-            var expected = EmitExpr(assert.Expected);
+            var actual = EmitExpr(assert.Actual).Raw;
+            var expected = EmitExpr(assert.Expected).Raw;
 
             var equal = type == SuruType.F64
                 ? _builder.BuildFCmp(LLVMRealPredicate.LLVMRealOEQ, actual, expected)
@@ -696,5 +759,50 @@ public sealed partial class CodeGenerator
         }
 
         private LLVMValueRef String(string value) => _generator.String(_builder, value);
+
+        /// <summary>A value that is always defined: a literal, a constant, an inert call's result.</summary>
+        private Emitted Known(LLVMValueRef raw) => new(raw, _live ? True : default);
+
+        /// <summary>
+        /// The defined bit of an operation on two values. A constant <c>true</c> is dropped rather
+        /// than ANDed, so a live body that meets no undefined value stays close to its inert twin.
+        /// </summary>
+        private LLVMValueRef Both(LLVMValueRef left, LLVMValueRef right)
+        {
+            if (!_live)
+                return default;
+            if (IsTrue(left))
+                return right;
+            if (IsTrue(right))
+                return left;
+            return _builder.BuildAnd(left, right, "defined");
+        }
+
+        private static bool IsTrue(LLVMValueRef bit) =>
+            bit.IsAConstantInt.Handle != IntPtr.Zero && bit.ConstIntZExt == 1;
+
+        /// <summary>The type of a slot holding a value of this type: tagged in a live body.</summary>
+        private LLVMTypeRef SlotType(SuruType type) => _live ? Tagged(LlvmType(type)) : LlvmType(type);
+
+        /// <summary>
+        /// A value as a slot, a parameter or a result holds it: tagged in a live body, bare in an
+        /// inert one.
+        /// </summary>
+        private LLVMValueRef Pack(Emitted value)
+        {
+            if (!_live)
+                return value.Raw;
+
+            var tagged = LLVMValueRef.CreateConstNull(Tagged(value.Raw.TypeOf));
+            tagged = _builder.BuildInsertValue(tagged, value.Raw, 0);
+            return _builder.BuildInsertValue(tagged, value.Defined, 1);
+        }
+
+        private Emitted Unpack(LLVMValueRef value, string name) =>
+            _live
+                ? new Emitted(
+                    _builder.BuildExtractValue(value, 0, name + ".value"),
+                    _builder.BuildExtractValue(value, 1, name + ".defined"))
+                : new Emitted(value);
     }
 }

@@ -165,9 +165,9 @@ public sealed partial class CodeGenerator
     /// <summary>
     /// A test run starts at the function under test, not at <c>main</c>, and calls its live body.
     /// <para>
-    /// It has no caller to pass arguments, so each is a zero the analyzer's parameter rule
-    /// guarantees is overwritten by a <c>#mock</c> before it is read. Its result has nowhere to
-    /// go: a run reports through its directives.
+    /// It has no caller to pass arguments, so each is a defined zero the analyzer's parameter
+    /// rule guarantees is overwritten by a <c>#mock</c> before it is read. Its result has nowhere
+    /// to go: a run reports through its directives.
     /// </para>
     /// </summary>
     private void CallUnderTest(FunctionEmitter wrapper, TestEntryPoint entry)
@@ -178,10 +178,13 @@ public sealed partial class CodeGenerator
             throw new CodegenException($"the function under test '{entry.Name}' has no live body");
 
         LLVMValueRef[] placeholders = [.. entry.UnderTest.Parameters.Select(parameter =>
-            LLVMValueRef.CreateConstNull(LlvmType(parameter.Type
-                ?? throw new CodegenException($"parameter '{parameter.Name}' at {parameter.Position} was never typed"))))];
+            LLVMValueRef.CreateConstStruct(
+                [LLVMValueRef.CreateConstNull(LlvmType(parameter.Type
+                    ?? throw new CodegenException($"parameter '{parameter.Name}' at {parameter.Position} was never typed"))),
+                 True],
+                false))];
 
-        wrapper.Call(underTest.Live, underTest.Type, placeholders);
+        wrapper.Call(underTest.Live, underTest.LiveType, placeholders);
     }
 
     /// <summary>
@@ -275,11 +278,17 @@ public sealed partial class CodeGenerator
         var function = AddFunction(name, type, declaration);
 
         // Only a test build has live bodies, and only for the functions its run makes live.
-        var live = _entry?.Live.Contains(declaration) == true
-            ? AddFunction(name + ".live", type, declaration)
-            : default;
+        LLVMValueRef live = default;
+        LLVMTypeRef liveType = default;
+        if (_entry?.Live.Contains(declaration) == true)
+        {
+            liveType = LLVMTypeRef.CreateFunction(
+                declaration.ReturnType == SuruType.Void ? LLVMTypeRef.Void : Tagged(returnType),
+                [.. parameterTypes.Select(Tagged)]);
+            live = AddFunction(name + ".live", liveType, declaration);
+        }
 
-        var symbol = new FunctionSymbol(function, type, live);
+        var symbol = new FunctionSymbol(function, type, live, liveType);
         _scopes.Declare(declaration.Name, symbol);
         _emitted[declaration] = symbol;
         return symbol;
@@ -333,6 +342,16 @@ public sealed partial class CodeGenerator
         if (type == SuruType.F64) return LLVMTypeRef.Double;
         throw new CodegenException($"type '{type}' has no representation");
     }
+
+    /// <summary>
+    /// A value as a live body holds it: the value, and whether it is defined. Only a test build
+    /// has live bodies, so a production layout never gains the bit.
+    /// </summary>
+    private static LLVMTypeRef Tagged(LLVMTypeRef type) =>
+        LLVMTypeRef.CreateStruct([type, LLVMTypeRef.Int1], false);
+
+    /// <summary>The defined bit of every literal and constant.</summary>
+    private static LLVMValueRef True => LLVMValueRef.CreateConstInt(LLVMTypeRef.Int1, 1ul, false);
 
     private static LLVMIntPredicate IntPredicate(BinaryOperator op) => op switch
     {

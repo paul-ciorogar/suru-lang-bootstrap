@@ -164,6 +164,26 @@ public class DumpIntegrationTests : IDisposable
         Assert.DoesNotContain(".live", Compile(Dump.Llvm, "mock-function"));
     }
 
+    // The defined bit is a test build's alone: the inert twin keeps the production signature.
+    [Fact]
+    public void ALiveBodyTakesAndReturnsTaggedValues()
+    {
+        // A copy, because a test run rewrites the source it is given.
+        var source = Path.Combine(_buildDir, "live", "main.suru");
+        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+        File.Copy(CompiledFixtures.FixturePath("mock-function"), source);
+
+        var writer = new StringWriter();
+        var result = new SuruCompiler(source, new DumpOptions(Dump.Llvm, writer))
+            .Test(Path.Combine(_buildDir, "live"), "price");
+        var dump = writer.ToString();
+
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        Assert.Contains("define internal { i64, i1 } @price.live({ i64, i1 } %qty)", dump);
+        Assert.Contains("define internal i64 @price(i64 %qty)", dump);
+        Assert.Contains("call { i64, i1 } @price.live({ i64, i1 } { i64 0, i1 true })", dump);
+    }
+
     private string Compile(Dump stages, string fixture = "print") =>
         CompilePath(stages, CompiledFixtures.FixturePath(fixture));
 
