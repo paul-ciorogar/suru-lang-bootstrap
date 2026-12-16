@@ -1,6 +1,9 @@
 // A function mock covers exactly one call: the next call to that function written below it, in
 // the function the mock is written in. Every value here differs from what the real function
 // returns, so each line shows which of the two ran.
+//
+// Each case is a function tested on its own ('suru test main.suru::price'). A call with no mock
+// runs the callee as production would, its directives comments; '#mock f() pass' runs it live.
 
 fn unitCost() i64 {
   return 3
@@ -16,11 +19,12 @@ fn inc(n i64) i64 {
 
 // A value mock, a 'pass' call and an uncovered call to the same function.
 fn price(qty i64) i64 {
+  #mock qty: 3
   #mock unitCost(): 5
   let total i64: qty * unitCost()
-  #view total: 15
+  #view total:
   #mock unitCost() pass
-  #view qty * unitCost(): 9
+  #view qty * unitCost():
   return total + unitCost()
 }
 
@@ -29,10 +33,10 @@ fn price(qty i64) i64 {
 fn order() void {
   #mock two(): 10
   #mock two(): 20
-  #view two() - two(): -10
+  #view two() - two():
   #mock inc(): 100
   #mock inc(): 200
-  #view inc(inc(1)): 200
+  #view inc(inc(1)):
 }
 
 // A call in a loop is one written call, so its mock covers every pass.
@@ -44,65 +48,81 @@ fn loop() i64 {
     total: total + two()
     i: i + 1
   }
-  #view total: 15
+  #view total:
   return total
 }
 
 // One mock covers the 'then' call; the 'else' call is the next one written, and stays uncovered.
 fn pick(c bool) i64 {
+  #mock c: false
   #mock two(): 7
+  let r i64: 0
   if c {
-    return two()
+    r: two()
   } else {
-    return two()
+    r: two()
   }
+  #view r:
+  return r
 }
 
-// Called from 'main' right after 'main' mocks 'two': the mock does not reach in here.
+// Passed from 'main' right after 'main' mocks 'two': the mock does not reach in here.
 fn helper() i64 {
   let r i64: two()
-  #view r: 2
+  #view r:
   return r
 }
 
 fn noisy(n i64) i64 {
-  #view n: 4
+  #view n:
   return n * 2
 }
 
 // The arguments of a mocked call still run, directives and all.
 fn sideEffects() i64 {
+  #mock noisy() pass
   #mock inc(): 0
-  return inc(noisy(4))
+  let r i64: inc(noisy(4))
+  #view r:
+  return r
 }
 
 // Mocked inside its own body, the recursive call is replaced.
 fn fact(n i64) i64 {
+  #mock n: 4
   if n <= 1 {
     return 1
   }
   #mock fact(): 10
-  return n * fact(n - 1)
+  let r i64: n * fact(n - 1)
+  #view r:
+  return r
 }
 
 fn log(n i64) void {
-  #view n: 1
+  #view n:
 }
 
-// Only the uncovered call reaches the '#view' in 'log'.
+// Only the passed call reaches the '#view' in 'log': the skipped one does not run it, and the
+// uncovered one runs it inert. So 'log' has a live and an inert body in the same run.
 fn logs() void {
+  #mock log() pass
   log(1)
   #mock log() skip
   log(2)
+  log(3)
 }
 
 // A builtin is mocked like any function, so a test can keep its effect out of a run: the
 // skipped 'printLn' prints nothing, and its argument still runs.
 fn quiet() void {
+  #mock noisy() pass
   #mock printLn() skip
-  printLn(noisy(4))
+  printLn(noisy(5))
 }
 
+// Tested as '::main', every call here but the last two runs inert: the run prints what a
+// production build prints, except where 'main' mocks.
 fn main() void {
   printLn(price(3))
   order()
@@ -114,5 +134,6 @@ fn main() void {
   logs()
   quiet()
   #mock two(): 50
+  #mock helper() pass
   printLn(two() + helper())
 }

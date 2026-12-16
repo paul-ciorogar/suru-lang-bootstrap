@@ -292,7 +292,8 @@ public sealed class SemanticAnalyzer
             }
 
             _scopes.Declare(declaration.Name, new FunctionBinding(
-                new FunctionSignature(declaration.Name, parameters, declaration.ReturnType)));
+                new FunctionSignature(declaration.Name, parameters, declaration.ReturnType),
+                declaration));
         }
     }
 
@@ -788,6 +789,7 @@ public sealed class SemanticAnalyzer
         // After the arguments, so in 'f(f())' the inner call takes the first mock, and before the
         // arity check, so a call with the wrong arguments does not also leave its mock uncovered.
         call.Mock = TakeMock(function);
+        call.Target = function.Declaration;
 
         var signature = function.Signature;
         if (call.Args.Count != signature.Parameters.Count)

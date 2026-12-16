@@ -16,8 +16,9 @@ below lands, those are where its behaviour gets written down.
 |---|---|---|
 | `#mock` / `#view` / `#assert`, test mode, annotation | built | [The directives](#the-directives) |
 | Records over a unix socket, framed protocol, crash vs `undefined` | built | [Phase A](#phase-a--one-shot-over-the-socket) |
-| `#mock f()`: mocking a function call | built (`pass` waits on D) | [Phase C](#phase-c--mocking-a-function-call) |
-| Tests on functions, `undefined` as a value, the spec file | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
+| `#mock f()`: mocking a function call | built (`pass` runs live since D.1) | [Phase C](#phase-c--mocking-a-function-call) |
+| The function under test, live and inert bodies (D.1) | built | [Phase D](#d1-the-function-under-test-working-copy-only) |
+| `undefined` as a value, the spec file, saved tests (D.2–D.6) | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
 | Fail-fast asserts, `#view-step-N` | decided, not built | [Later](#later-designed-not-scheduled) |
 | Mocking a constant | decided, not built | [Later](#later-designed-not-scheduled) |
@@ -378,7 +379,7 @@ Provable entirely in unit tests: no LLVM, no `cc`, no process.
 
 ## Phase C — mocking a function call
 
-*Built*, except what `pass` will mean once Phase D lands. The user-facing description is
+*Built.* `pass` has run its callee live since D.1. The user-facing description is
 [doc/testing.md](../testing.md#mock-f--stub-a-call).
 
 Plain `#mock` stubs a **variable**. A test of one function also needs to stub what that function
@@ -417,8 +418,8 @@ Three forms, each a single line like every other directive:
   case `f` runs **inert**: it runs exactly as production would, and its directives are comments.
   That answers the TODO at the top of
   [directives-in-function/main.suru](tests/fixtures/directives-in-function/main.suru).
-  Until Phase D lands, every function is live, as today, so `pass` changes nothing you can
-  observe yet. Its spelling is fixed now so that it does not change meaning when D lands.
+  Since D.1, live and inert are built, with the source's own values standing in for
+  `calledFrom` until D.5.
 - **One mock, one call.** *(Revised: the first version let a mock cover every call written
   below it, up to the end of its block, and let `pass` cancel it inside a nested block.)* A mock
   is **pending** from its line until the next call to `f` takes it. Later calls need mocks of
@@ -787,27 +788,55 @@ Ends with `suru test price.suru::price` running `price` directly with its source
 callees live or inert by rule 2. No spec file yet. This alone resolves the TODO in
 `directives-in-function`.
 
-- [ ] **Selector** *(~2h)* — `<path>[::<function>[::<test>]]`, read by the CLI into a
+*Built.* Two decisions were made while building it. First, **`suru test file.suru` with no
+`::function` is an error** (`name the function to test: …`) until D.4's discovery gives a file
+run something to do. So every run annotates exactly its live set, and rule 4's "own lines only"
+for file runs waits for D.4 too. Second, **the parameter rule** that stands in for D.2: a
+parameter of the function under test must be mocked by a `#mock` directly in the body, outside
+any nested block, before the first statement that reads it.
+
+- [x] **Selector** *(~2h)* — `<path>[::<function>[::<test>]]`, read by the CLI into a
       `Result<TestSelector, ArgsError>`. `<path>` is a folder or a `.suru` file. `<function>` is
       a dotted name. `<test>` is the rest of the argument, so it may hold `::` and `/`. `suru test`
       with no argument means the current folder. Asserted whole in the CLI tests.
-- [ ] **Test entry** *(~1.5h)* — in test mode, the C `main` wrapper calls the selected function's
+      *Done:* [TestSelector](../../src/Suru.CLI/TestSelector.cs) parses the whole grammar, and
+      `Spec` rejects what is not built yet: no function, and a test name
+      (`saved tests are not supported yet ('::bulk')`). `TestCommand` rejects a folder, since
+      that check needs the filesystem. The cases are in `TestSelectorTests` and `SpecTests`.
+- [x] **Test entry** *(~1.5h)* — in test mode, the C `main` wrapper calls the selected function's
       live body instead of `suru.main`, passing every parameter as `undefined` (D.2). Until D.2
       lands, the entry rejects a function under test that reads an unmocked parameter, so the
       first slice never computes with a placeholder. `run-started`/`run-finished` are unchanged.
-- [ ] **Live and inert bodies** *(~4h)* — each function is emitted twice in test mode,
+      *Done:* [TestEntry](../../src/Suru.Compiler/Semantic/TestEntry.cs) resolves the name
+      (`no function 'x' in …`, and `'outer.h' names more than one function in …` for two blocks
+      each declaring `h`) and checks the parameters. The read is reported at its position:
+      `'price' is under test and reads its parameter 'qty' before mocking it; add '#mock qty: <value>' above it`.
+      The wrapper passes zeros, which the rule guarantees are never read. A function declared in
+      unreachable code is now emitted too, so it can be selected.
+- [x] **Live and inert bodies** *(~4h)* — each function is emitted twice in test mode,
       `price.live` and `price`. Inert is the production emission with directives skipped (and a
       mocked constant loaded from its global, see "Mocking a constant" under Later). In a
       live body, a `pass` call targets `callee.live`, an uncovered call targets `callee`, and a
       mocked call reads its slot. In an inert body every call is a production call. *Done when:*
       production `--dump-llvm` is byte-identical to before, and test mode passes `TryVerify` with
       a function that is reached both live and inert in one run.
-- [ ] **Annotate the live set only** *(~1.5h)* — each directive records its owning function, and
+      *Done:* only the live set gets a `.live` body, since it is known before codegen. The
+      functions declared inside a body that is emitted twice are emitted once and rebound the
+      second time. `mock-function::logs` calls `log.live` and `log` in one run, and
+      `DumpIntegrationTests.AProductionBuildHasOneBodyPerFunction` checks the production side.
+- [x] **Annotate the live set only** *(~1.5h)* — each directive records its owning function, and
       the analyzer computes the live set from the function under test. `TestRun` starts only
       those directives at `undefined` and leaves every other line untouched.
-- [ ] **Migrate the fixtures** *(~2h)* — every fixture that tests through `main` runs as
+      *Done:* no node records its owner. [FunctionBody](../../src/Suru.Compiler/Parse/Ast/FunctionBody.cs)
+      walks one function's own code, nested `fn` bodies excluded, and `TestRun.Report` collects
+      the live functions' directives through it. Each call records the declaration it resolved
+      to (`CallExpression.Target`), which is what the live set follows.
+- [x] **Migrate the fixtures** *(~2h)* — every fixture that tests through `main` runs as
       `::main`. `directives-in-function` becomes the showcase: `square` is tested directly, and
       `main` calling it with no `pass` leaves `square`'s lines alone. Update the file's TODO.
+      *Done:* `CompiledFixtures.GetTestRun(name, function)` copies a fixture once per function.
+      `mock-function` is tested one case function at a time. Its annotations start bare, so each
+      check proves that the run wrote the value. The TODO in `directives-in-function` is gone.
 
 #### D.2 The `undefined` value
 
@@ -1128,7 +1157,7 @@ Work items:
       `ViewDirective` with a step. `N` must be a positive integer literal. Whole-dump cases in
       `DirectiveTests`, including `#view - step-3` being rejected.
 - [ ] **Analyze** *(~0.5h)* — the step-outside-a-loop error, asserted whole in `SemanticTests`.
-- [x] **Codegen** *(~1.5h)* — the counter `alloca`, the increment, the compare, and the branch
+- [ ] **Codegen** *(~1.5h)* — the counter `alloca`, the increment, the compare, and the branch
       around the frame. *Done when:* production `--dump-llvm` is byte-identical with and without
       the lines.
 - [ ] **Fixture and docs** *(~1.5h)* — a loop with steps 1–3 where step 3 is never reached, a
@@ -1210,7 +1239,7 @@ Work items:
 **Phase C: 5 items, ~7.5 h** — all done. Lexical, one mock per call. Independent of Phase B, and
 it adds no global for Phase B's reset rule to cover. A prerequisite of D.
 **Phase D: 24 items, ~52.5 h.** Tests are functions, data lives in a spec, and unmocked
-parameters are `undefined`. No question remains open.
+parameters are `undefined`. No question remains open. D.1 (5 items, ~11 h) is done.
 **Phase B: 6 items, ~9.5 h.** After D. What is left of its payoff is the LSP's
 edit-without-`cc` loop.
 **Later:** fail-fast (3 items, ~3 h, after D.2) and `#view-step-N` (4 items, ~5 h, any time) are

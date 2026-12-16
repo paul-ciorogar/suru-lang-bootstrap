@@ -30,10 +30,15 @@ public static class TestRun
     /// </summary>
     private const string Unknown = "";
 
-    public static TestResult Report(Module module, string sourcePath, ChannelRun run)
+    /// <param name="live">
+    /// The functions whose directives the run executed. Only their lines are annotated: every
+    /// other function ran its production body, and writing <c>undefined</c> into its lines would
+    /// claim they were considered and not reached.
+    /// </param>
+    public static TestResult Report(
+        Module module, IEnumerable<FunctionDeclaration> live, string sourcePath, ChannelRun run)
     {
-        var directives = new Dictionary<int, Directive>();
-        CollectDirectives(module.Statements, directives);
+        var directives = CollectDirectives(live);
 
         // Keyed by position rather than by line, though a line carries one directive: the
         // column is what finds the '#' once a frame carries a position of its own, and the
@@ -179,44 +184,27 @@ public static class TestRun
             ?? throw new TestChannelException(
                 $"The test channel sent a '{frame.Kind}' with no '{key}' field.");
 
-    private static void CollectDirectives(
-        IReadOnlyList<Statement> statements, Dictionary<int, Directive> into)
-    {
-        foreach (var statement in statements)
-            CollectDirectives(statement, into);
-    }
-
     /// <summary>
-    /// Finds every directive that can report, however deeply nested. A record carries only an
-    /// id, so a directive this misses is a record with nothing to annotate: it is dropped at
-    /// the lookup and the run goes quiet about it, which is the failure mode this has to be
-    /// exhaustive to avoid.
+    /// Every directive of the live functions, by id, however deeply nested. Only a live body
+    /// emits a directive, so a frame whose id is not here came from code this run should not
+    /// have, and <see cref="Directive(IReadOnlyDictionary{int, Directive}, Frame)"/> says so.
     /// </summary>
-    private static void CollectDirectives(Statement statement, Dictionary<int, Directive> into)
+    private static Dictionary<int, Directive> CollectDirectives(IEnumerable<FunctionDeclaration> live)
     {
-        switch (statement)
-        {
-            case ViewDirective view:
-                into[view.Id] = view;
-                break;
-            case AssertDirective assert:
-                into[assert.Id] = assert;
-                break;
-            case BlockStatement block:
-                CollectDirectives(block.Statements, into);
-                break;
-            case IfStatement branch:
-                CollectDirectives(branch.Then, into);
-                if (branch.Else is not null)
-                    CollectDirectives(branch.Else, into);
-                break;
-            case WhileStatement loop:
-                CollectDirectives(loop.Body, into);
-                break;
-            case FunctionDeclaration function:
-                CollectDirectives(function.Body, into);
-                break;
-        }
+        var directives = new Dictionary<int, Directive>();
+        foreach (var function in live)
+            foreach (var statement in FunctionBody.Statements(function))
+                switch (statement)
+                {
+                    case ViewDirective view:
+                        directives[view.Id] = view;
+                        break;
+                    case AssertDirective assert:
+                        directives[assert.Id] = assert;
+                        break;
+                }
+
+        return directives;
     }
 
     /// <summary>

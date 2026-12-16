@@ -7,6 +7,7 @@ using Suru.Compiler.Semantic;
 using Suru.Compiler.Codegen;
 using Suru.Compiler.Debug;
 using Suru.Compiler.Testing;
+using Suru.Lib;
 
 namespace Suru.Compiler;
 
@@ -31,25 +32,32 @@ public class Compiler
 
     /// <summary>Builds for production: the <c>#</c> directives are never even lexed.</summary>
     public CompilationResult Compile(string buildDir) =>
-        Build(buildDir, BuildMode.Production).Result;
+        Build(buildDir, BuildMode.Production, function: null).Result;
 
     /// <summary>
-    /// Builds with the <c>#</c> directives live, runs the result, and reports what they saw.
-    /// Running is the point of the mode: <c>#view</c> and <c>#assert</c> observe values that
-    /// exist only at runtime.
+    /// Builds with the <c>#</c> directives live, calls <paramref name="function"/>, and reports
+    /// what its directives saw. Running is the point of the mode: <c>#view</c> and
+    /// <c>#assert</c> observe values that exist only at runtime.
+    /// <para>
+    /// The run starts at the function under test, not at <c>main</c>. Its directives run, and so
+    /// do those of every function it reaches through <c>#mock f() pass</c>; every other function
+    /// runs its production body.
+    /// </para>
     /// <para>
     /// A successful run rewrites the source file, annotating each <c>#view</c> and
-    /// <c>#assert</c> line with its result.
+    /// <c>#assert</c> line of those live functions with its result.
     /// </para>
     /// </summary>
-    public TestResult Test(string buildDir) => Test(buildDir, TestOptions.Default);
+    /// <param name="function">The function under test, by qualified name, such as <c>outer.helper</c>.</param>
+    public TestResult Test(string buildDir, string function) =>
+        Test(buildDir, function, TestOptions.Default);
 
-    /// <inheritdoc cref="Test(string)"/>
+    /// <inheritdoc cref="Test(string, string)"/>
     /// <param name="options">The two deadlines the run answers to.</param>
-    public TestResult Test(string buildDir, TestOptions options)
+    public TestResult Test(string buildDir, string function, TestOptions options)
     {
-        var (result, module) = Build(buildDir, BuildMode.Test);
-        if (!result.Success || module is null)
+        var (result, module, entry) = Build(buildDir, BuildMode.Test, function);
+        if (!result.Success || module is null || entry is null)
             return TestResult.Fail(result.Errors);
 
         // Channel sentences are passed on verbatim: they are written to be read, and a
@@ -70,7 +78,7 @@ public class Compiler
 
         try
         {
-            return TestRun.Report(module, _sourcePath, run);
+            return TestRun.Report(module, entry.Live, _sourcePath, run);
         }
         catch (TestChannelException ex)
         {
@@ -79,13 +87,15 @@ public class Compiler
     }
 
     /// <summary>
-    /// The pipeline. The module comes back too, because a test run needs it to match each
-    /// reported value to its directive.
+    /// The pipeline. The module and the test entry come back too, because a test run needs them
+    /// to match each reported value to its directive.
     /// </summary>
-    private (CompilationResult Result, Module? Module) Build(string buildDir, BuildMode mode)
+    /// <param name="function">The function under test; null in a production build.</param>
+    private (CompilationResult Result, Module? Module, TestEntryPoint? Entry) Build(
+        string buildDir, BuildMode mode, string? function)
     {
         if (!File.Exists(_sourcePath))
-            return (CompilationResult.Fail($"File not found: {_sourcePath}"), null);
+            return (CompilationResult.Fail($"File not found: {_sourcePath}"), null, null);
 
         Directory.CreateDirectory(buildDir);
 
@@ -105,7 +115,7 @@ public class Compiler
         }
         catch (Exception ex) when (ex is ParseException or LexException)
         {
-            return (CompilationResult.Fail(ex.Message), null);
+            return (CompilationResult.Fail(ex.Message), null, null);
         }
 
         _dumps.Section(Dump.Ast, "ast after parse", () => AstPrinter.Print(module));
@@ -119,17 +129,28 @@ public class Compiler
             () => AstPrinter.Print(module, withTypes: true));
 
         if (semanticErrors.Count > 0)
-            return (CompilationResult.Fail(semanticErrors), module);
+            return (CompilationResult.Fail(semanticErrors), module, null);
+
+        // A test build is about one function, chosen and checked only once the module is known
+        // to be sound, since the check reads what analysis resolved.
+        TestEntryPoint? entry = null;
+        if (mode == BuildMode.Test)
+        {
+            var prepared = TestEntry.Prepare(module, function
+                ?? throw new ArgumentNullException(nameof(function), "a test build needs a function under test"));
+            if (!prepared.TryGetValue(out entry))
+                return (CompilationResult.Fail(prepared.ErrorOr([])), module, null);
+        }
 
         // 4. Codegen → LLVM IR → object file
         LLVMModuleRef llvmModule;
         try
         {
-            llvmModule = CodeGenerator.Generate(module, mode);
+            llvmModule = CodeGenerator.Generate(module, mode, entry);
         }
         catch (CodegenException ex)
         {
-            return (CompilationResult.Fail($"Internal compiler error: {ex.Message}"), module);
+            return (CompilationResult.Fail($"Internal compiler error: {ex.Message}"), module, entry);
         }
 
         using var ownedModule = llvmModule;
@@ -140,7 +161,7 @@ public class Compiler
         // Always run, not gated on a flag, so malformed IR is caught here rather than as a
         // crash in the emitted executable.
         if (!llvmModule.TryVerify(LLVMVerifierFailureAction.LLVMReturnStatusAction, out var verifyError))
-            return (CompilationResult.Fail($"Internal compiler error: invalid LLVM module: {verifyError}"), module);
+            return (CompilationResult.Fail($"Internal compiler error: invalid LLVM module: {verifyError}"), module, entry);
 
         var objectPath = Path.Combine(buildDir, baseName + ".o");
 
@@ -150,7 +171,7 @@ public class Compiler
         }
         catch (Exception ex)
         {
-            return (CompilationResult.Fail($"Codegen failed: {ex.Message}"), module);
+            return (CompilationResult.Fail($"Codegen failed: {ex.Message}"), module, entry);
         }
 
         // 5. Link, plus the test channel's runtime in test mode. The shim is located here rather
@@ -161,15 +182,15 @@ public class Compiler
         {
             runtimePath = RuntimeShim.Locate();
             if (runtimePath is null)
-                return (CompilationResult.Fail(RuntimeShim.MissingMessage), module);
+                return (CompilationResult.Fail(RuntimeShim.MissingMessage), module, entry);
         }
 
         var executablePath = Path.Combine(buildDir, baseName);
         var linkError = Link(objectPath, executablePath, runtimePath);
         if (linkError is not null)
-            return (CompilationResult.Fail($"Link failed: {linkError}"), module);
+            return (CompilationResult.Fail($"Link failed: {linkError}"), module, entry);
 
-        return (CompilationResult.Ok(executablePath), module);
+        return (CompilationResult.Ok(executablePath), module, entry);
     }
 
     private static void EmitObjectFile(LLVMModuleRef module, string outputPath)

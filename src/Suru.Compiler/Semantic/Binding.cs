@@ -1,3 +1,5 @@
+using Suru.Compiler.Parse.Ast;
+
 namespace Suru.Compiler.Semantic;
 
 /// <summary>
@@ -20,7 +22,12 @@ public sealed record VariableBinding(SuruType Type) : Binding
 /// An <c>fn</c>. Visible through a function boundary, because a function's name is declared in
 /// the scope around its body and a call to itself has to find it from within.
 /// </summary>
-public sealed record FunctionBinding(FunctionSignature Signature) : Binding
+/// <param name="Declaration">
+/// What a call resolves to, so a test run can follow a <c>pass</c> to the body it makes live.
+/// Null for a builtin, which has no body to follow.
+/// </param>
+public sealed record FunctionBinding(FunctionSignature Signature, FunctionDeclaration? Declaration = null)
+    : Binding
 {
     public override bool SurvivesFunctionBoundary => true;
 }

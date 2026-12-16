@@ -2,7 +2,7 @@
 
 Suru's tests live in the program they test. A line starting with `#` is a **test
 directive**: `suru build` never sees it, and `suru test` builds the program with the
-directives live, runs it, and writes what they saw back into your source.
+directives live, calls the function you name, and writes what they saw back into your source.
 
 ```suru
 fn main() void {
@@ -17,14 +17,16 @@ fn main() void {
 ```
 
 ```bash
-suru build hello.suru   # ./build/hello prints 12
-suru test  hello.suru   # prints 40, and annotates the file
+suru build hello.suru         # ./build/hello prints 12
+suru test  hello.suru::main   # prints 40, and annotates the file
 ```
 
 The `: 40` and the `: pass` above were written by the compiler. You write the left-hand
 side; **everything after a directive's colon belongs to the compiler**, up to the end of
 the line. Running `suru test` again overwrites the same place, so a file that has not
 changed is rewritten byte for byte.
+
+A test run is about one function, here `main`; see [What a run tests](#what-a-run-tests).
 
 ## What `#` means
 
@@ -108,6 +110,47 @@ fn main() void {
 error: hello.suru(3,14): a directive ends at the end of its line
 ```
 
+## What a run tests
+
+`suru test` runs one function, named after the file with `::`:
+
+```bash
+suru test hello.suru::main
+suru test shop.suru::price
+suru test shop.suru::outer.helper   # a nested function, named through the functions around it
+```
+
+The run **calls that function directly**. It does not start at `main`, and `main` is just
+another function that can be tested. The function under test is **live**: its directives run,
+and its lines are annotated. A function it calls is **inert** unless the test says otherwise: it
+runs exactly as a production build would, its directives are comments, and its lines are left
+alone. [`#mock f() pass`](#pass) is how a test says otherwise.
+
+A test has no caller to pass the function its arguments, so **each parameter it reads must be
+mocked first**, by a `#mock` written directly in the body (not inside a block) above the first
+line that reads it:
+
+```suru
+fn price(qty i64) i64 {
+  #mock qty: 3
+  let total i64: qty * 2
+  #view total: 6
+  return total
+}
+```
+
+Leave the mock out and the run is refused before it starts:
+
+```
+error: shop.suru(2,18): 'price' is under test and reads its parameter 'qty' before mocking it; add '#mock qty: <value>' above it
+```
+
+Only the function under test needs this: a live callee is passed its arguments by its caller.
+
+Naming no function is an error for now
+(`name the function to test: 'suru test hello.suru::<function>'`), and so is naming a folder.
+See [Not yet supported](#not-yet-supported).
+
 ## `#mock` — stub a value
 
 `#mock <name>: <value>` is the assignment `<name>: <value>`, compiled only into a test
@@ -181,23 +224,16 @@ fn unitCost() i64 {
 }
 
 fn price(qty i64) i64 {
+  #mock qty: 3
   #mock unitCost(): 5
   let total i64: qty * unitCost()
   #view total: 15
   return total + unitCost()
 }
-
-fn main() void {
-  printLn(price(3))
-}
 ```
 
-```
-18
-```
-
-A production build prints `12`. The test build prints `18`, because the mock covered the first
-call (`3 * 5`) and the second call, which has no mock of its own, ran the real `unitCost`.
+Run as `suru test hello.suru::price`, the view reads `15`, because the mock covered the first
+call (`3 * 5`). The second call has no mock of its own, so it runs the real `unitCost`.
 
 There are three forms:
 
@@ -205,7 +241,7 @@ There are three forms:
 | --- | --- |
 | `#mock f(): <value>` | evaluates its arguments, then yields `<value>` instead of running `f` |
 | `#mock f() skip` | for a `void` `f`: evaluates its arguments, and does not run `f` |
-| `#mock f() pass` | runs `f` as if there were no mock (see below) |
+| `#mock f() pass` | runs `f` live, its own directives included (see below) |
 
 ### One mock, one call
 
@@ -244,7 +280,7 @@ fn main() void {
 error: hello.suru(7,3): '#mock unitCost()' covers no call; nothing below it in this block calls 'unitCost'
 ```
 
-A call with no mock is not an error. It runs `f`.
+A call with no mock is not an error. It runs `f` inert, as a production build would.
 
 ### What runs at a mocked call
 
@@ -257,8 +293,9 @@ function it names.
 
 ### `void` functions: `skip`
 
-A `void` function has nothing to yield, so it is mocked with `skip`. Here only the uncovered
-call reaches the `#view` in `log`:
+A `void` function has nothing to yield, so it is mocked with `skip`. Run as `::main`, only the
+passed call reaches the `#view` in `log`. The skipped call does not run `log` at all, and the
+uncovered one runs it inert:
 
 ```suru
 fn log(n i64) void {
@@ -266,9 +303,11 @@ fn log(n i64) void {
 }
 
 fn main() void {
+  #mock log() pass
   log(1)
   #mock log() skip
   log(2)
+  log(3)
 }
 ```
 
@@ -310,11 +349,30 @@ error: hello.suru(6,21): cannot mock 'unitCost' of return type 'i64' with a valu
 
 ### `pass`
 
-`#mock f() pass` takes the next call like any other mock, and lets `f` run. Today that is
-exactly what an uncovered call does, so `pass` changes nothing you can observe yet. It exists
-for tests on single functions, designed and not yet built, where a `pass` call runs `f` with
-its own directives live and an uncovered call runs it as production would. The spelling is
-fixed now so that its meaning does not change when that lands.
+`#mock f() pass` takes the next call like any other mock, and runs `f` **live**: its own
+directives run, and its lines are annotated by this run. A call with no mock runs `f` inert, its
+directives comments, and its lines are left as they were:
+
+```suru
+fn tax(total i64) i64 {
+  let t i64: total / 10
+  #view t: 5
+  return t
+}
+
+fn price(qty i64) i64 {
+  #mock qty: 10
+  let total i64: qty * 5
+  #mock tax() pass
+  return total + tax(total)
+}
+```
+
+`suru test hello.suru::price` writes `5` into `tax`'s line. Without the `pass`, `tax` would
+still run and return 5, but its `#view` would be a comment. A live function reaches further
+through its own `pass`es, so the live functions of a run are the function under test and every
+function a chain of `pass`es reaches from it. A live callee's `#mock`s run too, so a `#mock` in
+`tax` would replace what `price` passed it.
 
 ### What can be mocked
 
@@ -431,7 +489,7 @@ makes `suru test` exit non-zero:
 
 ```
 error: hello.suru(7,3): assert failed: expected 12, got 40
-4 passed, 1 failed, 0 undefined, 5 views written to hello.suru
+4 passed, 1 failed, 0 undefined, 5 views written to hello.suru::main
 ```
 
 Two places on purpose: the annotation is for reading the code, the error is for your editor
@@ -456,7 +514,7 @@ error: hello.suru(2,3): '#assert' cannot compare 'i64' with 'bool'
 
 ```
 40
-4 passed, 1 failed, 0 undefined, 5 views written to hello.suru
+4 passed, 1 failed, 0 undefined, 5 views written to hello.suru::main
 ```
 
 The program's own output goes to stdout and the summary to stderr, so piping a test run
@@ -477,7 +535,7 @@ program that never stopped are different failures with different causes:
 | `--timeout=<ms>` | 1000 | to finish, once it has started reporting |
 
 ```bash
-suru test --timeout=5000 slow.suru
+suru test --timeout=5000 slow.suru::main
 ```
 
 Both apply only to `suru test`. `suru build` rejects them, since nothing is run.
@@ -521,7 +579,7 @@ value from an earlier run looking confirmed. The summary is printed, followed by
 wrong:
 
 ```
-1 passed, 0 failed, 0 undefined, 1 view written to hello.suru
+1 passed, 0 failed, 0 undefined, 1 view written to hello.suru::main
 error: the run did not finish: the program stopped before 1 directive reported
 error: the program exited with 137
 ```
@@ -551,7 +609,7 @@ if x = 0 {
 ```
 
 ```
-0 passed, 0 failed, 2 undefined, 0 views written to hello.suru
+0 passed, 0 failed, 2 undefined, 0 views written to hello.suru::main
 ```
 
 An unreached `#assert` is deliberately **neither a pass nor a failure**. It is counted on its
@@ -579,7 +637,7 @@ fn main() void {
 
 ```
 error: hello.suru(6,5): assert failed: expected 1, got 2
-0 passed, 1 failed, 0 undefined, 1 view written to hello.suru
+0 passed, 1 failed, 0 undefined, 1 view written to hello.suru::main
 ```
 
 The two directives answer differently on purpose:
@@ -600,10 +658,10 @@ messages for one number.
 
 ## Directives inside a function
 
-A [function](functions.md) body runs once per call, so a directive in one raises the same two
-cases a loop does — reporting many times, or not at all — and gets the same answers. A `#view`
-shows the value from the last call, an `#assert` that failed on any call reads `fail`, and a
-directive in a function that was never called reads `undefined`:
+The function under test runs once, but a [function](functions.md) it passes runs once per call,
+so a directive in a live callee raises the same two cases a loop does (reporting many times, or
+not at all) and gets the same answers. A `#view` shows the value from the last call, and an
+`#assert` that failed on any call reads `fail`:
 
 ```suru
 fn square(n i64) i64 {
@@ -613,12 +671,9 @@ fn square(n i64) i64 {
   return result
 }
 
-fn neverCalled(n i64) i64 {
-  #view n: undefined
-  return n
-}
-
 fn main() void {
+  #mock square() pass
+  #mock square() pass
   printLn(square(2) + square(3))
 }
 ```
@@ -626,18 +681,26 @@ fn main() void {
 ```
 13
 error: hello.suru(4,3): assert failed: expected 4, got 9
-0 passed, 1 failed, 1 undefined, 1 view written to hello.suru
+0 passed, 1 failed, 0 undefined, 1 view written to hello.suru::main
 ```
 
-A parameter is a variable like any `let`, so `#mock n: 7` as a body's first line replaces
-whatever argument the caller passed.
+Two calls take two `pass`es, one each. A live function that the run never calls reads
+`undefined`, the same as a branch it never took. Without the `pass`es, `square` would run
+inert: `main` would still print 13, and `square`'s lines would stay exactly as they were.
+
+A parameter is a variable like any `let`, so in a live callee `#mock n: 7` as the body's first
+line replaces whatever argument the caller passed.
 
 ## Not yet supported
 
-There is no way yet to name a group of directives and switch between them, so a file carries
-one set at a time. `#spec` and `#save` are designed for that, with the function as the unit a
-test case belongs to. Every directive now sits in a function, so each one already has a function
-to belong to, and nothing blocks them, but they are not built.
+A run tests **one function, named**. `suru test hello.suru` with no function, and
+`suru test src/` on a folder, are rejected for now. A file run will test every function that
+holds a directive, each on its own.
+
+There is no way yet to name a set of values and switch between them, so a function carries one
+set at a time, its working copy. Saved tests (`#save`, `#spec` and `#load`, and a spec file
+beside the source) are designed for that, and `suru test hello.suru::price::bulk` already reads
+as a selector, but a test name is rejected with `saved tests are not supported yet`.
 
 **Mocking a [constant](bindings.md#constants)** is not supported. `#mock` on one is rejected
 like an assignment: `'x' is a constant and cannot be assigned`. Constants are a program's
@@ -673,7 +736,7 @@ above is really missing: a loop's `#view` can show the last pass, and nothing el
 `undefined` exists so far only as the annotation above: a directive that did not report. The
 rest of it — `undefined` as a *value* that absorbs whatever it takes part in, so
 `#view param1 + param2:` with only `param1` mocked writes `undefined` rather than a number that
-looks like an answer — is designed but not built. It was waiting on parameters, the first
-input that can go unmocked, and those now exist.
+looks like an answer — is designed but not built. Until it is, a function under test that reads
+a parameter it did not mock is refused (see [What a run tests](#what-a-run-tests)).
 
 All of these are described in [RD/todo_test.md](RD/todo_test.md).

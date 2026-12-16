@@ -34,6 +34,12 @@ public sealed class CallExpression(SourcePosition position, string name, IReadOn
     /// not repeat the lookup. Null when no mock covers it, and always in a production build.
     /// </summary>
     public MockCallDirective? Mock { get; internal set; }
+
+    /// <summary>
+    /// The declaration the call resolved to, filled in by the semantic analyzer. Null for a
+    /// builtin and for a call that did not resolve.
+    /// </summary>
+    public FunctionDeclaration? Target { get; internal set; }
 }
 
 /// <summary>A use of a name bound by a <see cref="LetStatement"/>.</summary>

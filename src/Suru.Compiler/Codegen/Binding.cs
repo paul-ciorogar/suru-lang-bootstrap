@@ -28,9 +28,20 @@ public sealed record VariableSlot(LLVMValueRef Slot, LLVMTypeRef Type) : Binding
 /// function boundary, because recursion and a call to a sibling resolve from inside a body to a
 /// name declared outside it.
 /// </summary>
-public sealed record FunctionSymbol(LLVMValueRef Function, LLVMTypeRef Type) : Binding
+/// <param name="Function">
+/// The production body. In a test build it is the <i>inert</i> body: what a call runs when no
+/// <c>pass</c> makes it live, so its directives are comments.
+/// </param>
+/// <param name="Live">
+/// The body whose directives run, in a test build, for a function the run makes live. A null
+/// handle otherwise; see <see cref="HasLive"/>.
+/// </param>
+public sealed record FunctionSymbol(LLVMValueRef Function, LLVMTypeRef Type, LLVMValueRef Live = default)
+    : Binding
 {
     public override bool SurvivesFunctionBoundary => true;
+
+    public bool HasLive => Live.Handle != IntPtr.Zero;
 }
 
 /// <summary>

@@ -55,12 +55,66 @@ public class SpecTests : IDisposable
     }
 
     [Fact]
-    public void TestIsACommandWithASource()
+    public void TestIsACommandWithASelector()
     {
-        var spec = Parsed("test", "main.suru");
+        var spec = Parsed("test", "main.suru::price");
 
         Assert.Equal(CommandType.Test, spec.Command);
-        Assert.Equal("main.suru", spec.Source);
+        Assert.Equal(new TestSelector("main.suru", "price", null), spec.Selector);
+    }
+
+    // 'build' takes a file and nothing else, so it is never read as a selector.
+    [Fact]
+    public void BuildHasNoSelector()
+    {
+        Assert.Null(Parsed("build", "main.suru").Selector);
+    }
+
+    [Fact]
+    public void TheSelectorIsReadFromTheLastSourceGiven()
+    {
+        Assert.Equal(
+            new TestSelector("b.suru", "g", null),
+            Parsed("test", "a.suru::f", "b.suru::g").Selector);
+    }
+
+    [Fact]
+    public void TestWithoutAFunctionIsAnError()
+    {
+        Assert.Equal(
+            "name the function to test: 'suru test main.suru::<function>'",
+            Error("test", "main.suru"));
+    }
+
+    [Fact]
+    public void TestWithNothingToRunIsAnError()
+    {
+        Assert.Equal(
+            "name the function to test: 'suru test <file.suru>::<function>'",
+            Error("test"));
+    }
+
+    [Fact]
+    public void ASavedTestIsNotSupportedYet()
+    {
+        Assert.Equal(
+            "saved tests are not supported yet ('::bulk')",
+            Error("test", "main.suru::price::bulk"));
+    }
+
+    [Fact]
+    public void ASelectorThatDoesNotParseIsAnError()
+    {
+        Assert.Equal(
+            "'price.' is not a function name; expected a name like 'price' or 'outer.helper'",
+            Error("test", "main.suru::price."));
+    }
+
+    // Help decides the run before the selector would be read, so it needs no function.
+    [Fact]
+    public void HelpOnTestNeedsNoFunction()
+    {
+        Assert.True(Parsed("test", "--help").Help);
     }
 
     [Fact]
@@ -213,7 +267,7 @@ public class SpecTests : IDisposable
     [Fact]
     public void TimeoutSetsHowLongTheProgramMayRun()
     {
-        var spec = Parsed("test", "--timeout=5000", "main.suru");
+        var spec = Parsed("test", "--timeout=5000", "main.suru::main");
 
         Assert.Equal(TimeSpan.FromMilliseconds(5000), spec.Timeouts.Run);
         Assert.Equal(TestOptions.Default.Connect, spec.Timeouts.Connect);
@@ -222,7 +276,7 @@ public class SpecTests : IDisposable
     [Fact]
     public void ConnectTimeoutSetsHowLongItHasToConnect()
     {
-        var spec = Parsed("test", "--connect-timeout=250", "main.suru");
+        var spec = Parsed("test", "--connect-timeout=250", "main.suru::main");
 
         Assert.Equal(TimeSpan.FromMilliseconds(250), spec.Timeouts.Connect);
         Assert.Equal(TestOptions.Default.Run, spec.Timeouts.Run);
@@ -232,7 +286,7 @@ public class SpecTests : IDisposable
     [Fact]
     public void TheTwoDeadlinesAreSetIndependently()
     {
-        var spec = Parsed("test", "--timeout=5000", "--connect-timeout=250", "main.suru");
+        var spec = Parsed("test", "--timeout=5000", "--connect-timeout=250", "main.suru::main");
 
         Assert.Equal(TimeSpan.FromMilliseconds(5000), spec.Timeouts.Run);
         Assert.Equal(TimeSpan.FromMilliseconds(250), spec.Timeouts.Connect);
@@ -257,6 +311,6 @@ public class SpecTests : IDisposable
     {
         Assert.Equal(
             "--timeout expects a positive number of milliseconds",
-            Error("test", argument, "main.suru"));
+            Error("test", argument, "main.suru::main"));
     }
 }

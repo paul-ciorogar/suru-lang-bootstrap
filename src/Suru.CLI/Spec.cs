@@ -20,6 +20,12 @@ public class Spec
     public bool Help = false;
     public string Source = "";
 
+    /// <summary>
+    /// <see cref="Source"/> read as what <c>suru test</c> runs. Set only for <c>test</c>, after
+    /// every argument has been read, since the last source given is the one that counts.
+    /// </summary>
+    public TestSelector? Selector;
+
     public const string DumpFlag = "--dump";
     public const string DumpEnvironmentVariable = "SURU_DUMP";
     public const string TimeoutFlag = "--timeout";
@@ -31,7 +37,8 @@ public class Spec
     public static Result<Spec, ArgsError> Parse(string[] args) =>
         ParseCommand(args, new Spec())
             .AndThen(ParseEnvironmentVariables)
-            .AndThen(spec => ParseArgs(args, spec));
+            .AndThen(spec => ParseArgs(args, spec))
+            .AndThen(ParseSelector);
 
     private static Result<Spec, ArgsError> ParseArgs(string[] args, Spec spec)
     {
@@ -144,6 +151,29 @@ public class Spec
                 spec.Dump |= dump;
                 return spec;
             });
+
+    private static Result<Spec, ArgsError> ParseSelector(Spec spec)
+    {
+        if (spec.Command != CommandType.Test || spec.Help)
+            return Ok(spec);
+
+        return TestSelector.Parse(spec.Source).AndThen(selector =>
+        {
+            // A run has exactly one function under test, and until a file run can find every
+            // function worth testing, naming it is the only way to choose it.
+            if (selector.Function is null)
+            {
+                var file = spec.Source.Length == 0 ? "<file.suru>" : selector.Path;
+                return Fail($"name the function to test: 'suru test {file}{TestSelector.Separator}<function>'");
+            }
+
+            if (selector.Test is not null)
+                return Fail($"saved tests are not supported yet ('{TestSelector.Separator}{selector.Test}')");
+
+            spec.Selector = selector;
+            return Ok(spec);
+        });
+    }
 
     private static Result<Spec, ArgsError> ParseCommand(string[] args, Spec spec)
     {

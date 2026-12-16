@@ -157,6 +157,13 @@ public class DumpIntegrationTests : IDisposable
         Assert.Equal(CompilePath(Dump.Llvm, unmocked), CompilePath(Dump.Llvm, fixture));
     }
 
+    // Live bodies exist only for a test run's function under test and what it passes to.
+    [Fact]
+    public void AProductionBuildHasOneBodyPerFunction()
+    {
+        Assert.DoesNotContain(".live", Compile(Dump.Llvm, "mock-function"));
+    }
+
     private string Compile(Dump stages, string fixture = "print") =>
         CompilePath(stages, CompiledFixtures.FixturePath(fixture));
 

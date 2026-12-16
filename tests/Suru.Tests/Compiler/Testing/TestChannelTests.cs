@@ -39,7 +39,7 @@ public class TestChannelTests : IClassFixture<CChildren>
     {
         Assert.Equal(
             ["The program connected but did not finish within 200ms, and was killed. Raise it with --timeout=<ms>."],
-            _fixtures.GetFailedTestRun("hang", Hang).Errors);
+            _fixtures.GetFailedTestRun("hang", "main", Hang).Errors);
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class TestChannelTests : IClassFixture<CChildren>
         // The '#view' before the loop did send its frame; it is still not written back.
         Assert.Equal(
             File.ReadAllText(CompiledFixtures.FixturePath("hang")),
-            _fixtures.GetFailedTestRun("hang", Hang).Source);
+            _fixtures.GetFailedTestRun("hang", "main", Hang).Source);
     }
 
     /// <summary>
@@ -58,7 +58,7 @@ public class TestChannelTests : IClassFixture<CChildren>
     [Fact]
     public void AKilledRunStillShowsWhatTheProgramPrinted()
     {
-        Assert.Equal("1\n", _fixtures.GetFailedTestRun("hang", Hang).Output);
+        Assert.Equal("1\n", _fixtures.GetFailedTestRun("hang", "main", Hang).Output);
     }
 
     [Fact]
@@ -170,7 +170,7 @@ public class TestChannelTests : IClassFixture<CChildren>
         var sourcePath = Write("never-begins.suru", "fn main() void { }\n");
 
         var error = Assert.Throws<TestChannelException>(
-            () => TestRun.Report(Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test), sourcePath, run));
+            () => Report(sourcePath, run));
         Assert.Equal("The program connected to the test channel and never began its body.", error.Message);
     }
 
@@ -205,7 +205,7 @@ public class TestChannelTests : IClassFixture<CChildren>
             }
 
             """);
-        var result = TestRun.Report(Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test), sourcePath, run);
+        var result = Report(sourcePath, run);
 
         Assert.True(result.Crashed);
         Assert.Equal(1, result.Unreported);
@@ -328,6 +328,17 @@ public class TestChannelTests : IClassFixture<CChildren>
         Assert.Equal(2 + 64 * 200, run.Frames.Count);
         Assert.Equal(Frame.RunFinished, run.Frames[^1].Kind);
         Assert.Equal(0, run.ExitCode);
+    }
+
+    /// <summary>
+    /// What the driver makes of a run of the file's <c>main</c>. The children here stand in for a
+    /// build of it, so <c>main</c> is the one live function.
+    /// </summary>
+    private static TestResult Report(string sourcePath, ChannelRun run)
+    {
+        var module = Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test);
+        var main = module.Statements.OfType<Suru.Compiler.Parse.Ast.FunctionDeclaration>().Where(f => f.Name == "main");
+        return TestRun.Report(module, main, sourcePath, run);
     }
 
     private string Write(string name, string text)

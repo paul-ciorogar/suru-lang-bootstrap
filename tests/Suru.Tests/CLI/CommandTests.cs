@@ -24,7 +24,12 @@ public class CommandTests
     [Fact]
     public void TestBecomesATestCommand()
     {
-        Assert.IsType<TestCommand>(From(new Spec { Command = CommandType.Test, Source = "main.suru" }));
+        Assert.IsType<TestCommand>(From(new Spec
+        {
+            Command = CommandType.Test,
+            Source = "main.suru::main",
+            Selector = new TestSelector("main.suru", "main", null),
+        }));
     }
 
     // No command is not a failure to parse — it is a run that has not said what it wants,
@@ -56,7 +61,7 @@ public class CommandTests
         var (exitCode, output, errors) = Run(UssageCommand.Help());
 
         Assert.Equal(0, exitCode);
-        Assert.Contains("Usage: suru <command> [options] <file.suru>", output);
+        Assert.Contains("Usage: suru build [options] <file.suru>", output);
         Assert.Equal("", errors);
     }
 

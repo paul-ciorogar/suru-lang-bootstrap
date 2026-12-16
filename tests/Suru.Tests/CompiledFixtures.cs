@@ -27,8 +27,8 @@ public sealed class CompiledFixtures : IDisposable
 
     private readonly ConcurrentDictionary<string, string> _executables = new();
     private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _errors = new();
-    private readonly ConcurrentDictionary<string, FixtureTestRun> _testRuns = new();
-    private readonly ConcurrentDictionary<string, FailedTestRun> _failedTestRuns = new();
+    private readonly ConcurrentDictionary<(string, string), FixtureTestRun> _testRuns = new();
+    private readonly ConcurrentDictionary<(string, string), FailedTestRun> _failedTestRuns = new();
 
     public string GetExecutable(string name)
         => _executables.GetOrAdd(name, Compile);
@@ -38,18 +38,20 @@ public sealed class CompiledFixtures : IDisposable
         => _errors.GetOrAdd(name, CompileExpectingFailure);
 
     /// <summary>
-    /// Runs a fixture in test mode. A test run rewrites the source it was given, so the
-    /// fixture is copied into the temp build root first and the copy is what gets annotated
-    /// — the file under version control is never touched.
+    /// Runs a fixture in test mode with <paramref name="function"/> under test. A test run
+    /// rewrites the source it was given, so the fixture is copied into the temp build root
+    /// first, a copy per function, and the copy is what gets annotated — the file under version
+    /// control is never touched.
     /// </summary>
-    public FixtureTestRun GetTestRun(string name)
-        => _testRuns.GetOrAdd(name, RunTests);
+    public FixtureTestRun GetTestRun(string name, string function)
+        => _testRuns.GetOrAdd((name, function), key => RunTests(key.Item1, key.Item2));
 
     /// <summary>
     /// Runs a fixture in test mode under the given deadlines, expecting the run to fail.
     /// </summary>
-    public FailedTestRun GetFailedTestRun(string name, TestOptions options)
-        => _failedTestRuns.GetOrAdd(name, n => RunTestsExpectingFailure(n, options));
+    public FailedTestRun GetFailedTestRun(string name, string function, TestOptions options)
+        => _failedTestRuns.GetOrAdd(
+            (name, function), key => RunTestsExpectingFailure(key.Item1, key.Item2, options));
 
     public void Dispose()
     {
@@ -83,16 +85,16 @@ public sealed class CompiledFixtures : IDisposable
         return result.Errors;
     }
 
-    private FixtureTestRun RunTests(string name)
+    private FixtureTestRun RunTests(string name, string function)
     {
-        var buildDir = Path.Combine(_buildRoot, name + "-test");
+        var buildDir = Path.Combine(_buildRoot, $"{name}-{function}-test");
         Directory.CreateDirectory(buildDir);
 
         var sourcePath = Path.Combine(buildDir, "main.suru");
         File.Copy(FixturePath(name), sourcePath);
 
         var compiler = new SuruCompiler(sourcePath);
-        var result = compiler.Test(buildDir);
+        var result = compiler.Test(buildDir, function);
         if (result.Errors.Count > 0)
             throw new InvalidOperationException(
                 $"Fixture '{name}' failed to compile:\n{string.Join("\n", result.Errors)}");
@@ -101,20 +103,20 @@ public sealed class CompiledFixtures : IDisposable
 
         // The second run reads back what the first one wrote, which is the only way to find
         // out whether an annotated directive still parses and lands in the same place.
-        _ = compiler.Test(buildDir);
+        _ = compiler.Test(buildDir, function);
 
         return new FixtureTestRun(result, annotated, File.ReadAllText(sourcePath));
     }
 
-    private FailedTestRun RunTestsExpectingFailure(string name, TestOptions options)
+    private FailedTestRun RunTestsExpectingFailure(string name, string function, TestOptions options)
     {
-        var buildDir = Path.Combine(_buildRoot, name + "-test");
+        var buildDir = Path.Combine(_buildRoot, $"{name}-{function}-test");
         Directory.CreateDirectory(buildDir);
 
         var sourcePath = Path.Combine(buildDir, "main.suru");
         File.Copy(FixturePath(name), sourcePath);
 
-        var result = new SuruCompiler(sourcePath).Test(buildDir, options);
+        var result = new SuruCompiler(sourcePath).Test(buildDir, function, options);
         if (result.Errors.Count == 0)
             throw new InvalidOperationException(
                 $"Fixture '{name}' was expected to fail its test run, but the run succeeded.");

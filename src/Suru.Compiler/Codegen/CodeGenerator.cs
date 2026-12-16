@@ -1,5 +1,6 @@
 using LLVMSharp.Interop;
 using Suru.Compiler.Parse.Ast;
+using Suru.Compiler.Semantic;
 using Suru.Compiler.Testing;
 using Suru.Lib;
 
@@ -14,6 +15,12 @@ public sealed partial class CodeGenerator
     /// module may declare the test channel's runtime, and that is this stage's decision.
     /// </summary>
     private readonly BuildMode _mode;
+
+    /// <summary>
+    /// The function a test build calls in place of <c>main</c>, and the functions whose live
+    /// bodies it needs. Null in a production build, which has one body per function.
+    /// </summary>
+    private readonly TestEntryPoint? _entry;
 
     /// <summary>
     /// The value <c>main</c> returns, and the <c>exit</c> a <c>run-finished</c> frame carries.
@@ -72,10 +79,21 @@ public sealed partial class CodeGenerator
     /// </summary>
     private readonly List<string> _enclosingFunctions = [];
 
-    private CodeGenerator(Module module, BuildMode mode)
+    /// <summary>
+    /// Every function already given its LLVM functions. A function with a live body has its
+    /// statements emitted twice, and the functions declared in them must be bound again the
+    /// second time rather than emitted again.
+    /// </summary>
+    private readonly Dictionary<FunctionDeclaration, FunctionSymbol> _emitted =
+        new(ReferenceEqualityComparer.Instance);
+
+    private CodeGenerator(Module module, BuildMode mode, TestEntryPoint? entry)
     {
         _module = module;
         _mode = mode;
+        _entry = mode == BuildMode.Test
+            ? entry ?? throw new CodegenException("a test build has no function under test")
+            : null;
         _llvmModule = LLVMModuleRef.CreateWithName("suru");
 
         // printf is printLn's, so every build needs it.
@@ -96,9 +114,12 @@ public sealed partial class CodeGenerator
         }
     }
 
-    public static LLVMModuleRef Generate(Module module, BuildMode mode)
+    /// <param name="entry">
+    /// The function under test, required in <see cref="BuildMode.Test"/> and ignored otherwise.
+    /// </param>
+    public static LLVMModuleRef Generate(Module module, BuildMode mode, TestEntryPoint? entry = null)
     {
-        var generator = new CodeGenerator(module, mode);
+        var generator = new CodeGenerator(module, mode, entry);
         return generator._Generate();
     }
 
@@ -110,7 +131,7 @@ public sealed partial class CodeGenerator
 
         // Declared first, so the IR opens with the program's entry point. What sets it apart
         // from other functions is only the run frames and the exit code.
-        using var main = new FunctionEmitter(this, mainFn);
+        using var main = new FunctionEmitter(this, mainFn, live: false);
 
         // In 'body', because 'entry' is reserved for allocas.
         if (_mode == BuildMode.Test)
@@ -124,8 +145,10 @@ public sealed partial class CodeGenerator
         // The file's scope is never entered, so nothing else would emit its functions.
         EmitFunctions(_module.Statements);
 
-        if (_scopes.LookupFunction(Main) is Ok<Binding, Unbound>(FunctionSymbol entry))
-            main.CallVoid(entry);
+        if (_entry is not null)
+            CallUnderTest(main, _entry);
+        else if (_scopes.LookupFunction(Main) is Ok<Binding, Unbound>(FunctionSymbol entry))
+            main.Call(entry.Function, entry.Type, []);
 
         // 'run-finished' is how the driver tells a run that died from one that never reached a
         // directive. It needs no terminator guard: the wrapper holds no user code, so nothing
@@ -137,6 +160,28 @@ public sealed partial class CodeGenerator
         main.Finish();
 
         return _llvmModule;
+    }
+
+    /// <summary>
+    /// A test run starts at the function under test, not at <c>main</c>, and calls its live body.
+    /// <para>
+    /// It has no caller to pass arguments, so each is a zero the analyzer's parameter rule
+    /// guarantees is overwritten by a <c>#mock</c> before it is read. Its result has nowhere to
+    /// go: a run reports through its directives.
+    /// </para>
+    /// </summary>
+    private void CallUnderTest(FunctionEmitter wrapper, TestEntryPoint entry)
+    {
+        var underTest = _emitted.GetValueOrDefault(entry.UnderTest)
+            ?? throw new CodegenException($"the function under test '{entry.Name}' was never emitted");
+        if (!underTest.HasLive)
+            throw new CodegenException($"the function under test '{entry.Name}' has no live body");
+
+        LLVMValueRef[] placeholders = [.. entry.UnderTest.Parameters.Select(parameter =>
+            LLVMValueRef.CreateConstNull(LlvmType(parameter.Type
+                ?? throw new CodegenException($"parameter '{parameter.Name}' at {parameter.Position} was never typed"))))];
+
+        wrapper.Call(underTest.Live, underTest.Type, placeholders);
     }
 
     /// <summary>
@@ -191,7 +236,13 @@ public sealed partial class CodeGenerator
     {
         List<(FunctionDeclaration Declaration, FunctionSymbol Symbol)> declared = [];
         foreach (var declaration in statements.OfType<FunctionDeclaration>())
-            declared.Add((declaration, DeclareFunction(declaration)));
+        {
+            // A body emitted a second time, live this time, meets its functions again.
+            if (_emitted.TryGetValue(declaration, out var existing))
+                _scopes.Declare(declaration.Name, existing);
+            else
+                declared.Add((declaration, DeclareFunction(declaration)));
+        }
 
         foreach (var (declaration, symbol) in declared)
             EmitFunction(declaration, symbol);
@@ -221,6 +272,21 @@ public sealed partial class CodeGenerator
             ? MainSymbol
             : string.Join('.', [.. _enclosingFunctions, declaration.Name]);
 
+        var function = AddFunction(name, type, declaration);
+
+        // Only a test build has live bodies, and only for the functions its run makes live.
+        var live = _entry?.Live.Contains(declaration) == true
+            ? AddFunction(name + ".live", type, declaration)
+            : default;
+
+        var symbol = new FunctionSymbol(function, type, live);
+        _scopes.Declare(declaration.Name, symbol);
+        _emitted[declaration] = symbol;
+        return symbol;
+    }
+
+    private LLVMValueRef AddFunction(string name, LLVMTypeRef type, FunctionDeclaration declaration)
+    {
         var function = _llvmModule.AddFunction(name, type);
         function.Linkage = LLVMLinkage.LLVMInternalLinkage;
 
@@ -228,22 +294,29 @@ public sealed partial class CodeGenerator
         for (var i = 0; i < declaration.Parameters.Count; i++)
             function.GetParam((uint)i).Name = declaration.Parameters[i].Name;
 
-        var symbol = new FunctionSymbol(function, type);
-        _scopes.Declare(declaration.Name, symbol);
-        return symbol;
+        return function;
     }
 
+    /// <summary>
+    /// The production body, which a test build calls the inert one, and then the live body if the
+    /// function has one. The two differ only in whether the directives run.
+    /// </summary>
     private void EmitFunction(FunctionDeclaration declaration, FunctionSymbol symbol)
     {
         _enclosingFunctions.Add(declaration.Name);
 
-        using (var emitter = new FunctionEmitter(this, symbol.Function))
-        {
-            emitter.EmitBody(declaration);
-            emitter.Finish();
-        }
+        EmitBody(declaration, symbol.Function, live: false);
+        if (symbol.HasLive)
+            EmitBody(declaration, symbol.Live, live: true);
 
         _enclosingFunctions.RemoveAt(_enclosingFunctions.Count - 1);
+    }
+
+    private void EmitBody(FunctionDeclaration declaration, LLVMValueRef function, bool live)
+    {
+        using var emitter = new FunctionEmitter(this, function, live);
+        emitter.EmitBody(declaration);
+        emitter.Finish();
     }
 
     /// <summary>

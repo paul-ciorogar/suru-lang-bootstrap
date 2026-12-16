@@ -1,52 +1,88 @@
-// TODO tests will be only on a unit, a unit will be a function. Calling a funcion in a test will not trigger the mocks inside that function.
-// a mechanism to determine if a function is tested or called needs to be created. If it is called all directives behave as comments.
+// A test run is about one function. 'suru test main.suru::square' calls 'square' directly, and
+// only its directives run. A function it calls runs as production would, directives and all
+// as comments, unless a '#mock f() pass' makes that call live.
+//
+// A body is reached once per call, so a directive in a live callee can report many times or not
+// at all, the same two cases a loop raised, answered by the same rules.
 
-// A function body is reached once per call, so a directive in one can report many times or
-// not at all — the same two cases a loop raised, answered by the same rules.
-
-// Called three times. Last hit wins for the '#view'; the '#assert' failed on the first call,
-// held on the second and failed on the third, and is sticky with the value that first failed.
-
+// Tested directly as '::square'. A run has no caller to pass 'n', so the test mocks it. 'main'
+// calls 'square' too, with no 'pass', so a run of '::main' leaves these lines alone.
 fn square(n i64) i64 {
+  #mock n: 3
   let result i64: n * n
-  #view result: 9
-  #assert(result, 4): fail, got 1
+  #view result:
+  #assert(result, 9):
   return result
 }
 
-// Never called, so nothing in it is ever reached.
-fn neverCalled(n i64) i64 {
-  #view n: undefined
-  #assert(n, 0): undefined
-  return n
+// Passed live from 'tally', where one 'pass' covers the call in every pass of the loop. Last hit
+// wins for the '#view'. The '#assert' failed on the first call, held on the second and failed on
+// the third, and is sticky with the value that first failed.
+fn cube(n i64) i64 {
+  let result i64: n * n * n
+  #view result:
+  #assert(result, 8):
+  return result
+}
+
+fn tally() i64 {
+  let total i64: 0
+  let i i64: 1
+  #mock cube() pass
+  while i <= 3 {
+    total: total + cube(i)
+    i: i + 1
+  }
+  #view total:
+  return total
 }
 
 // A parameter is a slot like any 'let', so a mock overrides the argument the caller passed.
 fn echo(n i64) i64 {
   #mock n: 7
-  #view n: 7
+  #view n:
   return n
 }
 
-// A directive is found however deeply the function holding it is nested.
+// A branch the run does not take, and code past a 'return', are never reached.
+fn sign(n i64) i64 {
+  #mock n: 5
+  if n < 0 {
+    #view n:
+    return -1
+  }
+  return 1
+  #view 2:
+}
+
+// A nested function is tested by the name codegen gives it: '::outer.inner'.
 fn outer(n i64) i64 {
-  fn inner(m i64) i64 {
-    #view m: 40
+  fn inner() i64 {
+    let m i64: 40
+    #view m:
     return m + 1
   }
 
-  return inner(n * 10)
+  return n + inner()
 }
 
-// Past a 'return' a body is analyzed but never emitted, so its directive is never reached.
-fn early() i64 {
-  return 1
-  #view 2: undefined
+// Code past a 'return' never runs, but a function declared there can still be tested.
+fn unreachable() void {
+  return
+  {
+    fn hidden() i64 {
+      #view 3:
+      return 3
+    }
+  }
 }
 
+// Tested as '::main': 'square', 'tally' and 'outer' run inert, so their mocks are comments and
+// 'square' squares the 2 it is passed. 'echo' is passed, so its mock replaces the 1.
 fn main() void {
-  printLn(square(1) + square(2) + square(3))
+  printLn(square(2))
+  printLn(tally())
+  #mock echo() pass
   printLn(echo(1))
-  printLn(outer(4))
-  printLn(early())
+  printLn(outer(1))
 }

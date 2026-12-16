@@ -31,7 +31,10 @@ public static class Command
         return spec.Command switch
         {
             CommandType.Build => new BuildCommand(spec.Source, spec.Dump),
-            CommandType.Test => new TestCommand(spec.Source, spec.Dump, spec.Timeouts),
+            CommandType.Test => new TestCommand(
+                spec.Selector ?? throw new InvalidOperationException("a 'test' spec was parsed without a selector"),
+                spec.Dump,
+                spec.Timeouts),
             _ => UssageCommand.Help()
         };
     }
@@ -56,12 +59,23 @@ public sealed class BuildCommand(string sourcePath, Dump dump) : ICommand
     }
 }
 
-public sealed class TestCommand(string sourcePath, Dump dump, TestOptions timeouts) : ICommand
+public sealed class TestCommand(TestSelector selector, Dump dump, TestOptions timeouts) : ICommand
 {
     public int Execute()
     {
+        // Checked here rather than in Spec, which reads the command line and nothing else.
+        if (Directory.Exists(selector.Path))
+        {
+            Console.Error.WriteLine("error: testing a folder is not supported yet; name a .suru file");
+            return 1;
+        }
+
+        var sourcePath = selector.Path;
+        var function = selector.Function
+            ?? throw new InvalidOperationException("a test selector reached the command without a function");
+
         var compiler = Command.CompilerFor(sourcePath, dump);
-        var run = compiler.Test(Command.BuildDirectoryFor(sourcePath), timeouts);
+        var run = compiler.Test(Command.BuildDirectoryFor(sourcePath), function, timeouts);
 
         if (run.Errors.Count > 0)
         {
@@ -84,7 +98,7 @@ public sealed class TestCommand(string sourcePath, Dump dump, TestOptions timeou
         var views = run.Views == 1 ? "1 view" : $"{run.Views} views";
         Console.Error.WriteLine(
             $"{run.Passed} passed, {run.Failed} failed, {run.Undefined} undefined, " +
-            $"{views} written to {sourcePath}");
+            $"{views} written to {selector}");
 
         // A run that never said it finished is not a run with results missing — it is a run
         // whose remaining directives are unknown, and their lines were blanked to say so.
@@ -140,12 +154,14 @@ public sealed class UssageCommand : ICommand
     }
 
     public string Message => $"""
-    Usage: suru <command> [options] <file.suru>
+    Usage: suru build [options] <file.suru>
+           suru test  [options] <file.suru>{TestSelector.Separator}<function>
 
     Commands:
       build             compile to a native executable; '#' directives are ignored
-      test              compile with the '#' directives live, run the result, and
-                        write each '#view' and '#assert' result into the source
+      test              call <function> with the '#' directives live in it and in
+                        every function it passes a call to with '#mock f() pass',
+                        and write each '#view' and '#assert' result into the source
 
     Options:
       --dump=<stages>   write the named compiler stages to stderr

@@ -39,6 +39,13 @@ public sealed partial class CodeGenerator
         private readonly LLVMBasicBlockRef _body;
 
         /// <summary>
+        /// Whether this body's directives run. An inert body is exactly the production emission,
+        /// directives skipped and every call a production call, which is what a function runs in
+        /// a test when nothing made it live.
+        /// </summary>
+        private readonly bool _live;
+
+        /// <summary>
         /// The slot each <c>#mock f(): &lt;value&gt;</c> stored its value into, for the call it
         /// covers to load. Per emitter because a mock only ever covers a call in its own function,
         /// and keyed by the directive rather than declared in the scope stack, where it would
@@ -47,10 +54,11 @@ public sealed partial class CodeGenerator
         private readonly Dictionary<MockCallDirective, LLVMValueRef> _mockSlots =
             new(ReferenceEqualityComparer.Instance);
 
-        public FunctionEmitter(CodeGenerator generator, LLVMValueRef function)
+        public FunctionEmitter(CodeGenerator generator, LLVMValueRef function, bool live)
         {
             _generator = generator;
             _function = function;
+            _live = live;
 
             var context = generator._llvmModule.Context;
             _builder = LLVMBuilderRef.Create(context);
@@ -79,9 +87,12 @@ public sealed partial class CodeGenerator
 
         public void Return(LLVMValueRef value) => _builder.BuildRet(value);
 
-        /// <summary>A call with no arguments and no result, for the entry point's wrapper.</summary>
-        public void CallVoid(FunctionSymbol function) =>
-            _builder.BuildCall2(function.Type, function.Function, Array.Empty<LLVMValueRef>(), "");
+        /// <summary>
+        /// A call whose result is dropped, for the wrapper. Left unnamed, so it is valid for a
+        /// <c>void</c> function as for any other.
+        /// </summary>
+        public void Call(LLVMValueRef function, LLVMTypeRef type, LLVMValueRef[] arguments) =>
+            _builder.BuildCall2(type, function, arguments, "");
 
         /// <summary>
         /// A <c>fn</c>'s body, parameters included.
@@ -142,6 +153,9 @@ public sealed partial class CodeGenerator
         {
             switch (statement)
             {
+                case Directive when !_live:
+                    // An inert body is production code, where a directive is a comment.
+                    break;
                 case ExpressionStatement exprStmt:
                     EmitExpr(exprStmt.Expression);
                     break;
@@ -184,7 +198,7 @@ public sealed partial class CodeGenerator
                     _builder.BuildBr(_generator.Loop("continue").Continue);
                     break;
                 case MockDirective mock:
-                    // A mock is an assignment; only the lexer's build mode makes it test-only.
+                    // A mock is an assignment, made only by a live body in a test build.
                     _builder.BuildStore(EmitExpr(mock.Value), _generator.Variable(mock.Name).Slot);
                     break;
                 case MockCallDirective mockCall:
@@ -326,11 +340,44 @@ public sealed partial class CodeGenerator
         /// </summary>
         private void EmitStatements(IReadOnlyList<Statement> statements)
         {
-            foreach (var statement in statements)
+            for (var i = 0; i < statements.Count; i++)
             {
                 if (Terminated)
+                {
+                    foreach (var unreachable in statements.Skip(i))
+                        EmitUnreachableFunctions(unreachable);
                     return;
-                EmitStatement(statement);
+                }
+
+                EmitStatement(statements[i]);
+            }
+        }
+
+        /// <summary>
+        /// The functions declared in unreachable code, which no reachable call can name but a test
+        /// run can select. Every declaration gets a body, as one after a <c>return</c> in the same
+        /// list already does through <see cref="EmitFunctions"/>. The scopes are entered so each
+        /// function sees the names declared beside it.
+        /// </summary>
+        private void EmitUnreachableFunctions(Statement statement)
+        {
+            switch (statement)
+            {
+                case BlockStatement block:
+                    _generator._scopes.EnterNew(block.Kind);
+                    _generator.EmitFunctions(block.Statements);
+                    foreach (var inner in block.Statements)
+                        EmitUnreachableFunctions(inner);
+                    _generator._scopes.Exit();
+                    break;
+                case IfStatement branch:
+                    EmitUnreachableFunctions(branch.Then);
+                    if (branch.Else is not null)
+                        EmitUnreachableFunctions(branch.Else);
+                    break;
+                case WhileStatement loop:
+                    EmitUnreachableFunctions(loop.Body);
+                    break;
             }
         }
 
@@ -479,6 +526,11 @@ public sealed partial class CodeGenerator
         /// A call to a declared function, arguments evaluated left to right. A <c>void</c> call
         /// is left unnamed, because naming an instruction with no value is invalid IR.
         /// <para>
+        /// In a live body, a call with no mock runs the callee's inert body, and a <c>pass</c>
+        /// runs its live one: a test exercises the function it is about, and the code it calls
+        /// runs as production would unless the test says otherwise.
+        /// </para>
+        /// <para>
         /// The arguments run even when a mock covers the call, so a mock changes only the
         /// function it names, never the side effects of what is passed to it.
         /// </para>
@@ -491,29 +543,38 @@ public sealed partial class CodeGenerator
             // cannot choose between them.
             LLVMValueRef[] arguments = [.. call.Args.Select(EmitExpr)];
 
-            switch (call.Mock?.Kind)
+            // A mock belongs to the test, so only a live body honours one.
+            var mock = _live ? call.Mock : null;
+            var target = function.Function;
+
+            switch (mock?.Kind)
             {
                 case MockKind.Value:
                     // A covered call sits below its mock in the same block or an inner one, so a
                     // mock left unemitted as unreachable leaves its call unreachable too.
-                    var slot = _mockSlots.TryGetValue(call.Mock, out var found)
+                    var slot = _mockSlots.TryGetValue(mock, out var found)
                         ? found
                         : throw new CodegenException(
-                            $"call at {call.Position} reached codegen before its mock at {call.Mock.Position}");
+                            $"call at {call.Position} reached codegen before its mock at {mock.Position}");
                     return _builder.BuildLoad2(LlvmType(TypeOf(call)), slot, call.Name);
                 case MockKind.Skip:
                     return default;
-                // TODO(Phase D, doc/RD/todo_test.md): a 'pass' call runs the live body and an
-                // uncovered one the inert body; until then both run the one body there is.
+                case MockKind.Pass:
+                    // A live body's 'pass' is what put the callee in the live set.
+                    target = function.HasLive
+                        ? function.Live
+                        : throw new CodegenException(
+                            $"call at {call.Position} is passed, but '{call.Name}' has no live body");
+                    break;
             }
 
             if (TypeOf(call) == SuruType.Void)
             {
-                _builder.BuildCall2(function.Type, function.Function, arguments, "");
+                _builder.BuildCall2(function.Type, target, arguments, "");
                 return default;
             }
 
-            return _builder.BuildCall2(function.Type, function.Function, arguments, call.Name);
+            return _builder.BuildCall2(function.Type, target, arguments, call.Name);
         }
 
         /// <summary>
@@ -524,7 +585,7 @@ public sealed partial class CodeGenerator
         {
             var arg = call.Args[0];
             var value = EmitExpr(arg);
-            if (call.Mock?.Kind == MockKind.Skip)
+            if (_live && call.Mock?.Kind == MockKind.Skip)
                 return;
 
             var (format, argument) = Render(value, TypeOf(arg));
