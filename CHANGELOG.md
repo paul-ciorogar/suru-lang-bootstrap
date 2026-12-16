@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — the spec file's format (Phase D.3, spec)
+- **`doc/spec-file.md`** specifies `price.spec`, which `SpecFile` will be written from: an object keyed by function, with `ownTests` and `calledFrom` nested by function under test, then test name. A row is a list of name/value pairs in source order (`[{ "qty": "10" }, { "unitCost()": "5" }]`), so a name may repeat. Values are Suru literal text, kept as written, plus `"pass"` and `"skip"`. A saved row is matched to changed code by name and order, diff-style: whatever cannot be placed is `undefined` (an assert without a value fails) and named in the report, never guessed. Only a file that is not a spec is an error. A save replaces only the rows it saves. The writer's layout is byte-exact. Nothing reads or writes a spec yet
+- **`doc/RD/todo_test.md`** keys `calledFrom` by nesting rather than by a `price >> bulk` string, and spells the callee form of `#save`/`#load`/`#spec` as `price::bulk`, matching the selector. A test name may not hold `::`. The `columns` header and the stale-spec rejection are gone (Change 3 revised), the Columns item becomes Matching, and a missing or orphaned `calledFrom` row is reported rather than an error. The item is ticked, and `doc/README.md` lists the new page
+
 ### Changed — an unmocked parameter is undefined (Phase D.2, turn it on)
 - **A parameter of the function under test that no `#mock` sets is `undefined`**, rather than refused. The wrapper passes `{ 0, false }`, and everything built so far takes it from there: an operation on it is undefined, `#view` writes `undefined`, `#assert` writes `fail, got undefined`, an inert call or `printLn` on it does not run, an `and`/`or` with it on the left does not run its right side, and an `if` or `while` on it stops the run. This removes the D.1 rule `'price' is under test and reads its parameter 'qty' before mocking it`
 - **`TestEntryPoint.Unmocked`** is now the only thing that rule computes: the names that a stopped run tells you to mock

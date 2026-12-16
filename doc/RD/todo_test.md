@@ -31,7 +31,7 @@ below lands, those are where its behaviour gets written down.
 - **Phase C**, mocking a function call, does not need the channel. It is a front-end and codegen
   feature.
 - **Phase D**, **tests on functions with named, saved test data**, is the feature the others
-  serve. It needs Phase C, because a function mock is a column of test data and `pass` is what
+  serve. It needs Phase C, because a function mock is a value of test data and `pass` is what
   lets a callee take part in a test. It does **not** need Phase B (see the note at the top of
   Phase B).
 - **Phase B** is what a socket that **reads as well as writes** buys: one linked binary driven
@@ -425,9 +425,9 @@ Three forms, each a single line like every other directive:
   below it, up to the end of its block, and let `pass` cancel it inside a nested block.)* A mock
   is **pending** from its line until the next call to `f` takes it. Later calls need mocks of
   their own. Calling a function three times in the source therefore takes three mocks, and each
-  one is a separate column of test data (Phase D). That is what keeps a test's rows the same
-  shape as the code: one value per written call. Inserting a new call, or reordering two, moves
-  which mock covers which call, which is why the spec stores a column header (Phase D, Change 3).
+  one is a separate value in a test's row (Phase D): one value per written call. Inserting a new
+  call, or reordering two, moves which mock covers which call, which is why the spec matches
+  saved values to mocks by name and order (Phase D, Change 3).
   - **Matching order.** Several pending mocks of `f` are taken in the order they were written,
     by calls in the order they are evaluated. That is source order, except that a call's
     arguments are evaluated before the call itself, so in `f(f())` the first mock covers the
@@ -596,18 +596,18 @@ Three forms, each a single line like every other directive:
    price.suru  (the working copy)                 price.spec  (saved tests)
   ┌─────────────────────────────────────┐       ┌──────────────────────────────────────┐
   │ fn price(qty i64) i64 {             │       │ "price": {                           │
-  │   #save bulk     (→ #spec bulk)     │ run   │   "columns": {                       │
-  │   #mock qty: 10              m0 ────┼─ ok ─▶│     "mocks":   ["qty", "unitCost()"],│
-  │   #mock unitCost(): 5        m1     │ then  │     "asserts": ["total"] },          │
-  │   let total i64: qty * unitCost()   │ save  │   "ownTests": {                      │
-  │   #assert(total, 50)         a0     │       │     "bulk":   { "mocks": ["10","5"], │
-  │   #mock tax() pass   ───────────────┼──┐    │                 "asserts": ["50"] }, │
+  │   #save bulk     (→ #spec bulk)     │ run   │   "ownTests": {                      │
+  │   #mock qty: 10              m0 ────┼─ ok ─▶│     "bulk": {                        │
+  │   #mock unitCost(): 5        m1     │ then  │       "mocks": [{ "qty": "10" },     │
+  │   let total i64: qty * unitCost()   │ save  │         { "unitCost()": "5" }, ...], │
+  │   #assert(total, 50)         a0     │       │       "asserts": [{ "total": "50" }] │
+  │   #mock tax() pass   ───────────────┼──┐    │     },                               │
   │   return total + tax(total)         │  │    │     "single": { ... } } },           │
   │ }                                   │  │    │ "tax": {                             │
-  │                                     │  │    │   "columns": { ... },                │
+  │                                     │  │    │                                      │
   │ fn tax(t i64) i64 {        live     │◀─┘    │   "calledFrom": {                    │
-  │   #save price >> bulk  (→ #spec …)  │       │     "price": {                       │
-  │   #mock rate: 2              m0 ────┼──────▶│       "bulk": { "mocks": ["2"], ... }│
+  │   #save price::bulk    (→ #spec …)  │       │     "price": {                       │
+  │   #mock rate: 2              m0 ────┼──────▶│       "bulk": { "mocks": [{...}], ...│
   │   ...                               │       │ } } }                                │
   └─────────────────────────────────────┘       └──────────────────────────────────────┘
 ```
@@ -617,16 +617,17 @@ Terms used below:
 - **Function under test**: the one function a run is about. The run **calls it directly**. It
   does not start at `main`, and `main` is just another function that can be tested.
 - **Test**: a named row in a function's table. It holds one value per `#mock` and one expected
-  value per `#assert`, which are the columns, in source order. A function mock covers one call
-  (Phase C), so a function called three times contributes three columns. Every row of a function
-  has the same columns because the directives are the same code. Only the values differ.
+  value per `#assert`, in source order, each paired with the directive's name (`qty`,
+  `unitCost()`, or an assert's actual expression). A function mock covers one call (Phase C), so
+  a function called three times contributes three `unitCost()` pairs. A row saved before the
+  code changed is matched to the new code by name and order (Change 3).
 - **Working copy**: the values written in the source. It is the row you are editing, and it is
   what runs when you select a function without naming a test. It is also what a file run uses
   for a function that has no saved tests. Editing it is how you experiment: nothing reaches the
   spec until you `#save`. Later, the LSP re-runs the working copy as you type and updates its
   views and asserts without saving.
 - **`#save` / `#spec` / `#load`**: three directives that move a row between the working copy and
-  the spec, each followed by a test name (`bulk`, or `price >> bulk` in a callee):
+  the spec, each followed by a test name (`bulk`, or `price::bulk` in a callee):
 
   | You write | On a run | Then the line becomes |
   |---|---|---|
@@ -652,13 +653,15 @@ Rules:
 2. **A live function's calls are resolved by the mock covering them** (Phase C). A mock yields
    its value. A `pass` runs the callee live. A call with no mock runs the callee inert. Phase C's
    scope is lexical, so the analyzer decides at compile time which mock covers each call. A
-   function-mock column may hold either a value or `pass`, so whether that mock yields a value or
+   function mock's saved value may be a literal or `pass`, so whether that mock yields a value or
    runs the callee live is part of the test's row (*decided*, Change 8). The set of live
    functions in a test is the closure of `pass` edges from the function under test, so it is
    **static per test**: fixed by the row, known before the run, and never changed during it. The
    passed callee may have directives of its own or none.
-3. **A live function other than the one under test takes its values from `calledFrom`**, under
-   the key `<function under test> >> <test name>`. The key is the same at every depth: a callee
+3. **A live function other than the one under test takes its values from `calledFrom`**, nested
+   by function under test, then test name: `"calledFrom": { "price": { "bulk": { ... } } }`. Both
+   levels are objects, not arrays, so a function or a test cannot appear twice (Change 1), and no
+   key is a compound string to split. The path is the same at every depth: a callee
    reached through two `pass`es is keyed by the root test, not by the chain (*decided*).
    Because of this, a function has **one** live body, whose values depend on the test id and not
    on the path that reached it.
@@ -668,7 +671,7 @@ Rules:
    function's lines are written only by the run in which it is the function under test, so
    one line never has two writers.
 5. **An unmocked parameter of the function under test is `undefined`.** A test has no caller to
-   pass arguments, so mocking a parameter is how you give it one. A mocked parameter is a column
+   pass arguments, so mocking a parameter is how you give it one. A mocked parameter is saved
    like any other mock. Leaving a parameter unmocked is the user's choice, not an error: it
    brings in the `undefined` **value** (its rules are at the top of D.2, where it is built).
    That value absorbs every operation it takes part in, so `#view n * 2:` with `n` unmocked
@@ -701,9 +704,10 @@ Rules:
 - **One binary per file, one process per test.** All saved values are literals (see "Changes"),
   so every test's values compile into the binary. One global, the test id, is read once at entry
   and never written. Process isolation means there is nothing to reset between tests.
-- **Stale-spec detection.** This is the hard part, and the one that cannot be skipped. A
-  positional row applied after someone swaps two `i64` mocks type-checks and is silently wrong,
-  which is worse than having no saved tests at all.
+- **Matching saved values to changed code.** This is the hard part, and the one that cannot be
+  skipped. A positional row applied after someone swaps two `i64` mocks type-checks and is
+  silently wrong, which is worse than having no saved tests at all. Change 3 settles it by
+  matching on names and order, with anything unplaceable made `undefined`.
 - **Keeping the source and the spec in sync.** This is settled by `#save` / `#load` / `#spec`.
   `#load` is the one new kind of rewrite: until now the compiler only wrote after a directive's
   terminator, and `#load` also rewrites a mock's value and an assert's expected value.
@@ -733,16 +737,19 @@ open.
 2. **Values are stored as Suru literal text** (`"10"`, `"1.5"`, `"true"`), not as JSON numbers.
    JSON numbers cannot tell `1` from `1.0`, they lose `i64` precision past 2^53 in many readers,
    and they will not stretch to strings. A literal string is re-read by the Suru literal scanner
-   and type-checked against its column.
-3. **Each function stores a `columns` header**: each mock's identity (`qty`, `unitCost()`) and
-   each assert's actual expression, in source order. A spec whose header does not match the code
-   is **rejected before anything runs**:
-   `price.spec: 'price' has changed since its tests were saved; column 2 was '#mock unitCost()' and is now '#mock tax()'`.
-   Without the header, only a change in the column count is caught. With it, a reorder or a
-   rename is caught too. Repeated names get a suffix: three mocks of `unitCost`, one per call,
-   are `unitCost()`, `unitCost()#2`, `unitCost()#3`. The header cannot catch a new call
-   inserted *between* two mocks, which silently shifts which mock covers which call. That is
-   Phase C's concern and is caught there only if it leaves a mock with no call.
+   and type-checked against its directive.
+3. **A row is a list of name/value pairs**, `[{ "qty": "10" }, { "unitCost()": "5" }]`, not a
+   positional list under a `columns` header. *(Revised: the first version stored a header and
+   rejected the whole spec when it no longer matched the code, which left no way to keep the
+   other saved tests when one was re-saved.)* A saved row is aligned with the code's directives
+   by name and order, diff-style, with the other names anchoring repeated ones. A pair is used
+   only if every best alignment places it on the same directive. A directive left without a
+   value is **`undefined`** (an assert without one fails), and the report names it and says why:
+   `'price::single' has no saved value for '#mock fee'`. A pair that matches nothing is ignored.
+   So a code change never makes a spec unreadable or a value land on the wrong directive. The
+   one edit matching cannot see is a swap of two directives with the same name. Stable ids in the
+   source would catch that, and stay possible later. The rules are in
+   [spec-file.md](../spec-file.md#matching).
 4. **Saved values must be literals**, the same rule as a file-level constant. `#save` refuses
    `#mock x: y + 1`. That is what lets one binary hold every test as data, and later lets Phase B
    send a value over the wire. Text of an expression cannot travel without a compiler at the
@@ -753,12 +760,12 @@ open.
    `suru test <folder>` safe to point at a tree.
 6. **A nested function is named `outer.helper`**, the same as its codegen symbol, both in the
    spec keys and in the selector.
-7. **A function with no columns needs no row.** A live callee with no mocks and no asserts is
+7. **A function with no directives needs no row.** A live callee with no mocks and no asserts is
    just run, so `calledFrom` is only needed where there is data to put in it.
-8. **A function-mock column holds a literal or `"pass"`.** One saved test can stub `unitCost`
+8. **A function-mock value is a literal or `"pass"`.** One saved test can stub `unitCost`
    while another runs the real `unitCost` live, both from the same `#mock unitCost()` line. The
-   column's identity in the header is `unitCost()` whichever it holds, so switching between a
-   value and `pass` is not a stale spec. A variable-mock column cannot hold `"pass"`. A mock of a
+   pair's name is `unitCost()` whichever it holds, so switching between a value and `pass`
+   changes nothing about matching. A variable mock cannot hold `"pass"`. A mock of a
    `void` function holds `"skip"` or `"pass"`, never a literal.
 
 ### Alternatives considered
@@ -766,7 +773,7 @@ open.
 - **`calledFrom` stored under the test, not the callee**:
   `"price": { "ownTests": { "bulk": { ..., "through": { "tax": { ... } } } } }`. All of one
   test's data is then in one place. Deleting or renaming a test cannot leave orphans in other
-  functions, and `#save price >> bulk` in `tax` writes into `price`'s entry. The sketch's layout
+  functions, and `#save price::bulk` in `tax` writes into `price`'s entry. The sketch's layout
   keeps data next to the function whose directives use it, which reads better when you open
   `tax`, but it needs an orphan check (D.5). Both cost the same to build. *Proposed:* keep the
   sketch's layout and add the orphan check, unless you would rather have no orphans at all.
@@ -984,22 +991,33 @@ defined zeros, so each task before it lands with no change to any run's results.
 
 #### D.3 The spec file and `#save`
 
-- [ ] **Spec the format** *(~1h)* — `doc/spec-file.md`: the object, `columns`, `ownTests`,
-      `calledFrom`, literal-string values, the `>>` key, and the deterministic layout.
+- [x] **Spec the format** *(~1h)* — `doc/spec-file.md`: the object, `ownTests`, `calledFrom`
+      nested by function under test then test name, rows of name/value pairs, literal-string
+      values, matching, and the deterministic layout.
+      *Done:* [spec-file.md](../spec-file.md). It also fixes the rules the other items assumed:
+      only a file that is not a spec is an error (unknown or duplicate keys, a non-literal
+      value), a literal is stored as written (`0xff` stays `0xff`), names are sorted ordinally,
+      the writer escapes only what JSON requires, and a save replaces only the rows it saves.
 - [ ] **`SpecFile` read and write** *(~3h)* — `src/Suru.Compiler/Testing/`, `System.Text.Json`,
       `Result<SpecFile, SpecError>` on read. *Naming:* `Spec` is already the CLI's command-line
       reader, so this is `SpecFile` and `TestSpec*`, never a bare `Spec`. Unit tests round-trip a
       file byte for byte.
-- [ ] **Columns** *(~2h)* — the analyzer derives each function's column header: mocks and asserts
-      in source order, nested `fn` bodies excluded (they have their own), and `#2` suffixes for
-      repeated names. A mismatch with the stored header is a build error naming the function and
-      the first column that differs. Asserted whole in `SemanticTests`.
+- [ ] **Matching** *(~3h)* — each function's directive names, mocks and asserts in source order
+      with nested `fn` bodies excluded, aligned with a saved row as in
+      [spec-file.md](../spec-file.md#matching): longest alignment, a pair kept only when every
+      longest alignment agrees on it, unmatched mocks `undefined` (a `void` function mock
+      `skip`), unmatched asserts failing, and a value that no longer type-checks unmatched. The
+      result names each unmatched directive and why. A pure function over two name lists,
+      unit-tested on its own: an insert, a removal, a swap, a rename, and the ambiguous run of
+      repeated names.
 - [ ] **Parse `#save`, `#load`, `#spec`** *(~2h)* — each is followed by `<name>` or
-      `<function> >> <name>`, one shared grammar. The tail is raw and trimmed. A name is
-      non-empty and holds no `>>`. A function has at most one of the three. In the `>>` form,
+      `<function>::<name>`, one shared grammar. The tail is raw and trimmed. A name is
+      non-empty and holds no `::`, the selector's separator, so `price::bulk` reads the same in a
+      directive and on the command line. `TestSelector` still lets `<test>` hold `::` (D.1);
+      it is tightened to match here. A function has at most one of the three. In the `::` form,
       the named function must exist, and the function holding the directive must be in the live
       set of its working copy (the one `#save` runs from):
-      `'#save price >> bulk': 'tax' is not passed through from 'price', so its directives never run in price's tests`.
+      `'#save price::bulk': 'tax' is not passed through from 'price', so its directives never run in price's tests`.
       `#spec` is otherwise inert: it changes nothing a run computes, and a saved-test run
       ignores all three.
 - [ ] **Literal rule** *(~1h)* — a function with a `#save` must have literal mock values and
@@ -1008,19 +1026,21 @@ defined zeros, so each task before it lands with no change to any run's results.
       stores `"pass"`, and a `#mock f() skip` line stores `"skip"` (Change 8).
 - [ ] **Save on success** *(~2h)* — a working-copy run of one function with no failed assert, no
       crash and no stop writes its row, and the rows of every live callee that has a `#save` naming this
-      test, and refreshes the headers. Each of those `#save` lines then becomes `#spec`, in the
+      test, replacing only those rows. Each of those `#save` lines then becomes `#spec`, in the
       same source write as the annotations. The spec is written atomically (temp file + rename),
       and **before** the source, so a crash between the two leaves a `#save` that saves again
       rather than a `#spec` naming a row that was never written. A run that failed writes nothing
       and leaves `#save` in place.
-- [ ] **Load** *(~2h)* — a `#load <name>` is resolved **before the build**: the row is read, the
-      columns are checked against the code exactly as for a saved test, each mock's value and
-      each assert's expected value in the source is replaced by the row's literal, and the line
-      becomes `#spec <name>`. A function-mock column switches the line's form as well:
-      `"pass"` makes it `#mock f() pass`, `"skip"` makes it `#mock f() skip`, and a literal makes
+- [ ] **Load** *(~2h)* — a `#load <name>` is resolved **before the build**: the row is read and
+      matched to the code exactly as for a saved test, each matched mock's value and assert's
+      expected value in the source is replaced by the row's literal, and the line becomes
+      `#spec <name>`. A directive the row has no value for keeps its source value, since the
+      source cannot spell `undefined`, and the run names it:
+      `'#load single': no saved value for '#mock fee'; it keeps its value in the source`. A
+      function-mock value switches the line's form as well: `"pass"` makes it `#mock f() pass`, `"skip"` makes it `#mock f() skip`, and a literal makes
       it `#mock f(): <literal>`. The run then proceeds on the rewritten source, so you see the loaded
       test's views at once. A row that does not exist is an error, and the source is left
-      untouched: `'#load bulk': 'price' has no saved test 'bulk'`. A `#load price >> bulk` in a
+      untouched: `'#load bulk': 'price' has no saved test 'bulk'`. A `#load price::bulk` in a
       callee loads its `calledFrom` row the same way.
 
 #### D.4 Running saved tests
@@ -1048,20 +1068,23 @@ defined zeros, so each task before it lands with no change to any run's results.
 
 #### D.5 `calledFrom`
 
-- [ ] **Callee rows** *(~3h)* — when the test id selects `price >> bulk`, each live callee with
-      columns takes `calledFrom["price"]["bulk"]`. Which callees are live depends on the test's
-      row (Change 8), so a row is required only for a test in which the callee is live. A missing
-      row is a build error before anything runs. It is never quietly filled with the source values.
-- [ ] **Orphans** *(~1h)* — a `calledFrom` key that names a function or test that no longer
-      exists is an error at load. Deleting a test therefore means deleting its callee rows, which
-      the writer does in the same save.
+- [ ] **Callee rows** *(~3h)* — when the test id selects `price::bulk`, each live callee with
+      directives takes `calledFrom["price"]["bulk"]`. Which callees are live depends on the test's
+      row (Change 8), so a row is needed only for a test in which the callee is live. A missing
+      row is matched like an empty one: every directive is unmatched, so `undefined`, and named in
+      the report. It is never quietly filled with the source values.
+- [ ] **Orphans** *(~1h)* — an entry for a function that no longer exists, and a `calledFrom` key
+      that names a function or test that no longer exists, are ignored by a run and listed in its
+      report. They are not errors, and a save keeps them: a renamed function's tests are still
+      there to move across by hand.
 
 #### D.6 Fixtures and docs
 
 - [ ] **Fixtures** *(~3h)* — `tests/fixtures/spec/`: a function with two saved tests, a callee
       passed live with `calledFrom` rows, a callee left inert, one `#mock` line that is a value
       in one test and `pass` in another, a nested function tested directly, a file with no spec
-      run on its working copies, and a stale spec. The `undefined` cases are D.2's fixture. The
+      run on its working copies, and a spec saved before the code changed (a mock added, one
+      removed, two swapped). The `undefined` cases are D.2's fixture. The
       rejections are `SemanticTests` cases, not fixtures. A fixture's `.spec` is copied into the
       temp root together with its source.
 - [ ] **Docs** *(~1.5h)* — `doc/testing.md`: tests are functions, selection, `#save`, and the
@@ -1075,7 +1098,7 @@ defined zeros, so each task before it lands with no change to any run's results.
   is named like a function.
 - **Source ⇄ spec:** `#save` → `#spec` on success, `#load` → `#spec` before the build, and
   `#spec` names the test that is in the source (see "The model").
-- **An assert column stores the expected value** written in the source, not a snapshot.
+- **A saved assert stores the expected value** written in the source, not a snapshot.
 - **An uncovered call runs the callee inert.**
 - **`calledFrom` is keyed by the root test** at every depth, so each function has one live body.
 - **An unmocked parameter of the function under test is `undefined`**, by the user's choice.
@@ -1083,8 +1106,10 @@ defined zeros, so each task before it lands with no change to any run's results.
   run the edited working copy live without saving.
 - **One mock covers one call** (Phase C, revised). Three written calls take three mocks.
 - **The spec file is `price.spec`** next to `price.suru`.
+- **A saved row is matched to the code by name and order** (Change 3). Whatever cannot be placed
+  is `undefined` and reported, never guessed, and never makes the spec unreadable.
 - **A file with no spec runs its working copies** and reports which asserts held and which failed.
-- **A function-mock column holds a literal or `"pass"`** (Change 8), so the live set is static
+- **A function-mock value is a literal or `"pass"`** (Change 8), so the live set is static
   per test, not per function. A passed callee may have directives of its own or none.
 - **An undefined `if` or `while` condition stops the run**, and the stopped test fails. The
   `stopped` event carries the condition's position, not an id.
@@ -1275,7 +1300,7 @@ fresh for each test, and `#mock rate: 20` assigns it.** This is feasible, and ch
   every global at `run`) is exactly what this needs. This is the global that rule was written for.
 - **The type rule** is the constant's declared type. The value must be a literal wherever a
   `#save` stores it, as for any mock.
-- **A spec column** is the mock's identity (`rate`), the same as a variable mock.
+- **A spec pair** is named by the mock's target (`rate`), the same as a variable mock.
 
 **Where a write takes effect (*decided*): anywhere in a live function, from its line, for the
 rest of the test.** This is what "mutable by `#mock`" means literally, and it is a deliberate

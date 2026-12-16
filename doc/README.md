@@ -79,3 +79,4 @@ error, is a whole file. See [Reading the examples](program-structure.md#reading-
   pipeline, a feature × stage matrix, scopes, basic blocks and the test run
 - [Test protocol](test-protocol.md) — the wire a test build reports its directives on. Not a
   language page: nothing in it is written in a `.suru` file
+- [Spec file](spec-file.md) — `price.spec`, where saved tests are kept. Designed, not built yet
