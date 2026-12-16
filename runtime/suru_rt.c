@@ -243,3 +243,23 @@ void suru_frame_end(void)
     suru_body_len = 0;
     suru_overflowed = 0;
 }
+
+/* The exit code of a run that stopped on purpose: the run did not succeed, and did not crash. */
+#define SURU_STOP_EXIT 1
+
+/*
+ * Ends the run here, on purpose, saying where and why: a `stopped` frame, then exit. The frame
+ * stands in for `run-finished`, which never comes, so the harness can tell this from a crash.
+ * exit() rather than _exit(), so stdout is flushed and the destructor closes the channel.
+ */
+void suru_stop(int line, int column, const char *reason)
+{
+    suru_frame_begin();
+    suru_field("kind", "%s", "stopped");
+    suru_field("line", "%d", line);
+    suru_field("column", "%d", column);
+    suru_field("reason", "%s", reason);
+    suru_frame_end();
+
+    exit(SURU_STOP_EXIT);
+}

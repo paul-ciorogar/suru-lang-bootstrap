@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed — an unmocked parameter is undefined (Phase D.2, turn it on)
+- **A parameter of the function under test that no `#mock` sets is `undefined`**, rather than refused. The wrapper passes `{ 0, false }`, and everything built so far takes it from there: an operation on it is undefined, `#view` writes `undefined`, `#assert` writes `fail, got undefined`, an inert call or `printLn` on it does not run, an `and`/`or` with it on the left does not run its right side, and an `if` or `while` on it stops the run. This removes the D.1 rule `'price' is under test and reads its parameter 'qty' before mocking it`
+- **`TestEntryPoint.Unmocked`** is now the only thing that rule computes: the names that a stopped run tells you to mock
+- **The `undefined` fixture**, run through `UndefinedTests`, covers a mocked parameter, a view through an operator, a failing assert, an inert call that is not run, `and` with an undefined left side, and runs stopped at an `if` and at a `while`. `TestEntryTests` asserts the unmocked names where it asserted errors
+- **`doc/testing.md`** describes the `undefined` value and the stopped run in place of the parameter rule, and `doc/RD/todo_test.md` ticks the item, closing D.2
+
+### Changed — an undefined condition stops the run (Phase D.2, control flow)
+- **An `if` or `while` in a live body whose condition is undefined stops the run there.** The emitted code branches into `if.stop` / `while.stop`, which calls the shim's new `suru_stop(line, column, reason)`. The shim sends a `stopped` frame carrying the statement's position and the reason `undefined-condition`, then exits 1, so `run-finished` never comes. There is no guard on a condition built from literals and constants alone, and none in an inert body or a production build
+- **A stopped run is a third ending, besides finished and crashed.** Every directive that reported keeps its value and every other one is written `undefined`. The source is annotated, since everything up to the stop is known. The run fails without counting as crashed, and the CLI prints `error: main.suru(4,3): 'price': the condition of this 'if' is undefined; mock 'n' to run past it` in place of the exit code. The names come from `TestEntryPoint.Unmocked`: the parameters of the function under test read before any `#mock` directly in its body. Nothing produces the value yet, so for now the list is always empty
+- **`TestRun.Report` takes the `TestEntryPoint`** rather than its live set, and `TestResult` gains `Stop`
+- **`doc/test-protocol.md`** has the `stopped` event, and `doc/RD/todo_test.md` ticks the item
+- **`TestChannelTests`** drives the real `suru_stop` from a C child, and **`DumpIntegrationTests`** checks the guard in the `if` and `while` fixtures' live `main`
+
 ### Changed — a directive reports an undefined value (Phase D.2, frames and annotations)
 - **A `#view` or `#assert` in a live body reads the defined bit.** A `view` frame carries the word `undefined` as the value it did not have, and `#view` writes it like any other value. An `#assert` with an undefined side fails whatever the raw values hold and is written `fail, got undefined`, so an under-mocked test is never silently green, while an unreached assert keeps its neutral `undefined`. The emitted code chooses the field's format at runtime, the value's own or the word, so a frame of defined values is the same bytes as before. Nothing can be undefined yet, until the parameters of the function under test are passed undefined
 - **`doc/test-protocol.md`** describes the `undefined` value, and `doc/RD/todo_test.md` ticks the item

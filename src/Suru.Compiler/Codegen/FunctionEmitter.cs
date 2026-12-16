@@ -270,7 +270,7 @@ public sealed partial class CodeGenerator
         {
             // Read after the condition, because a short-circuiting 'and' in it emits blocks of
             // its own.
-            var condition = EmitExpr(branch.Condition).Raw;
+            var condition = Decided(EmitExpr(branch.Condition), branch, "if");
             var function = _builder.InsertBlock.Parent;
 
             var otherwise = branch.Else;
@@ -324,7 +324,7 @@ public sealed partial class CodeGenerator
             BranchTo(condBlock);
 
             _builder.PositionAtEnd(condBlock);
-            var condition = EmitExpr(loop.Condition).Raw;
+            var condition = Decided(EmitExpr(loop.Condition), loop, "while");
             _builder.BuildCondBr(condition, bodyBlock, endBlock);
 
             // Entered here rather than by the block case, because the scope's data is the loop's
@@ -340,6 +340,41 @@ public sealed partial class CodeGenerator
             _generator._scopes.Exit();
 
             _builder.PositionAtEnd(endBlock);
+        }
+
+        /// <summary>
+        /// A condition that can be branched on. An undefined one stops the run at its statement:
+        /// taking either arm would show a path the program may never take, and skipping a
+        /// <c>while</c> would make the loop vanish.
+        /// <para>
+        /// Only a live body can hold an undefined value, and a constant <c>true</c> bit needs no
+        /// check, so an inert body and a condition on literals and constants emit nothing here.
+        /// </para>
+        /// </summary>
+        private LLVMValueRef Decided(Emitted condition, Statement statement, string keyword)
+        {
+            if (!_live || IsTrue(condition.Defined))
+                return condition.Raw;
+
+            var function = _builder.InsertBlock.Parent;
+            var stopBlock = function.AppendBasicBlock($"{keyword}.stop");
+            var goBlock = function.AppendBasicBlock($"{keyword}.go");
+
+            _builder.BuildCondBr(condition.Defined, goBlock, stopBlock);
+
+            _builder.PositionAtEnd(stopBlock);
+            // Typed explicitly for the same reason as in EmitCall.
+            LLVMValueRef[] arguments =
+            [
+                Int32(statement.Position.Line),
+                Int32(statement.Position.Column),
+                String(Frame.UndefinedCondition),
+            ];
+            _builder.BuildCall2(_generator._stopType, _generator._stopFn, arguments, "");
+            _builder.BuildUnreachable();
+
+            _builder.PositionAtEnd(goBlock);
+            return condition.Raw;
         }
 
         /// <summary>

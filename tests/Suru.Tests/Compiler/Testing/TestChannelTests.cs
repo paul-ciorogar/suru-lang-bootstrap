@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Suru.Compiler;
+using Suru.Compiler.Parse.Ast;
+using Suru.Compiler.Semantic;
 using Suru.Compiler.Testing;
 
 namespace Suru.Tests.Compiler.Testing;
@@ -267,6 +269,84 @@ public class TestChannelTests : IClassFixture<CChildren>
             """, File.ReadAllText(sourcePath));
     }
 
+    /// <summary>
+    /// What a live body does on an undefined condition: the shim's own <c>suru_stop</c>, which
+    /// sends the frame and exits. Everything before the stop keeps its value, everything after it
+    /// was never reached, and the run is neither finished nor crashed.
+    /// </summary>
+    [Fact]
+    public void ARunStoppedOnAnUndefinedConditionKeepsWhatItReported()
+    {
+        var child = _children.Build("stops", """
+            int main(void)
+            {
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                begin("view"); suru_field("id", "%d", 0); suru_field("value", "%d", 7); suru_frame_end();
+                printf("before\n");
+                suru_stop(3, 3, "undefined-condition");
+                printf("after\n");
+                return 0;
+            }
+            """);
+
+        var run = TestChannel.Run(child, TestOptions.Default);
+        Assert.Equal([Frame.RunStarted, Frame.View, Frame.Stopped], run.Frames.Select(frame => frame.Kind));
+        Assert.Equal("before\n", run.Output);
+
+        // The second view holds a stale value, which a stopped run overwrites: it knows the line
+        // was never reached.
+        var sourcePath = Write("stops.suru", """
+            fn main() void {
+              #view 7:
+              if true {
+              }
+              #view 8: 8
+            }
+
+            """);
+        var result = Report(sourcePath, run, ["n", "m"]);
+
+        Assert.Equal(
+            $"{sourcePath}(3,3): 'main': the condition of this 'if' is undefined; " +
+            "mock 'n' and 'm' to run past it",
+            result.Stop);
+        Assert.False(result.Success);
+        Assert.False(result.Crashed);
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(1, result.Undefined);
+        Assert.Equal(1, result.Views);
+        Assert.Equal("""
+            fn main() void {
+              #view 7: 7
+              if true {
+              }
+              #view 8: undefined
+            }
+
+            """, File.ReadAllText(sourcePath));
+    }
+
+    [Fact]
+    public void AStopWhereThereIsNoConditionIsAChannelError()
+    {
+        var child = _children.Build("stops-nowhere", """
+            int main(void)
+            {
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                suru_stop(1, 1, "undefined-condition");
+                return 0;
+            }
+            """);
+
+        var run = TestChannel.Run(child, TestOptions.Default);
+        var sourcePath = Write("stops-nowhere.suru", "fn main() void { }\n");
+
+        var error = Assert.Throws<TestChannelException>(() => Report(sourcePath, run));
+        Assert.Equal(
+            "The test channel reported a stop at 1,1, where this program has no 'if' or 'while'.",
+            error.Message);
+    }
+
     [Fact]
     public void GarbageOnTheChannelIsAFrameError()
     {
@@ -380,11 +460,15 @@ public class TestChannelTests : IClassFixture<CChildren>
     /// What the driver makes of a run of the file's <c>main</c>. The children here stand in for a
     /// build of it, so <c>main</c> is the one live function.
     /// </summary>
-    private static TestResult Report(string sourcePath, ChannelRun run)
+    /// <param name="unmocked">The parameters the run is told nobody mocked.</param>
+    private static TestResult Report(
+        string sourcePath, ChannelRun run, IReadOnlyList<string>? unmocked = null)
     {
         var module = Source.Parse(File.ReadAllText(sourcePath), BuildMode.Test);
-        var main = module.Statements.OfType<Suru.Compiler.Parse.Ast.FunctionDeclaration>().Where(f => f.Name == "main");
-        return TestRun.Report(module, main, sourcePath, run);
+        var main = module.Statements.OfType<FunctionDeclaration>().Single(f => f.Name == "main");
+        var entry = new TestEntryPoint(
+            "main", main, new HashSet<FunctionDeclaration> { main }, unmocked ?? []);
+        return TestRun.Report(module, entry, sourcePath, run);
     }
 
     private string Write(string name, string text)

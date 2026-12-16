@@ -12,7 +12,7 @@ namespace Suru.Tests;
 public sealed class CChildren : IDisposable
 {
     /// <summary>
-    /// The shim has no header, so its three functions are declared here, together with the two
+    /// The shim has no header, so its functions are declared here, together with the two
     /// things every child keeps doing.
     /// </summary>
     public const string Prelude = """
@@ -26,6 +26,7 @@ public sealed class CChildren : IDisposable
         void suru_frame_begin(void);
         void suru_field(const char *key, const char *format, ...);
         void suru_frame_end(void);
+        void suru_stop(int line, int column, const char *reason);
 
         /* Starts a frame; 'kind' is always its first field. */
         static inline void begin(const char *kind)

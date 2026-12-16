@@ -107,7 +107,10 @@ public sealed class TestCommand(TestSelector selector, Dump dump, TestOptions ti
                 $"error: the run did not finish: the program stopped before {run.Unreported} " +
                 $"{(run.Unreported == 1 ? "directive" : "directives")} reported");
 
-        if (run.ExitCode != 0)
+        // A stopped run exits non-zero by design, so the stop is the whole story.
+        if (run.Stop is not null)
+            Console.Error.WriteLine($"error: {run.Stop}");
+        else if (run.ExitCode != 0)
             Console.Error.WriteLine($"error: the program exited with {run.ExitCode}");
 
         return run.Success ? 0 : 1;

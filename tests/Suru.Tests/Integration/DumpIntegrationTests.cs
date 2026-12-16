@@ -165,6 +165,7 @@ public class DumpIntegrationTests : IDisposable
     }
 
     // The defined bit is a test build's alone: the inert twin keeps the production signature.
+    // The run has no caller, so the function under test's parameter arrives undefined.
     [Fact]
     public void ALiveBodyTakesAndReturnsTaggedValues()
     {
@@ -172,7 +173,8 @@ public class DumpIntegrationTests : IDisposable
 
         Assert.Contains("define internal { i64, i1 } @price.live({ i64, i1 } %qty)", dump);
         Assert.Contains("define internal i64 @price(i64 %qty)", dump);
-        Assert.Contains("call { i64, i1 } @price.live({ i64, i1 } { i64 0, i1 true })", dump);
+        // { i64 0, i1 false }, which LLVM prints as all zeros.
+        Assert.Contains("call { i64, i1 } @price.live({ i64, i1 } zeroinitializer)", dump);
     }
 
     // Production code cannot hold the bit, so a live body runs it only on defined arguments, and
@@ -198,6 +200,22 @@ public class DumpIntegrationTests : IDisposable
         Assert.Contains(@"c""undefined\00""", dump);
         Assert.Matches(@"%\d+ = select i1 %area\.defined\d*, ptr @\d+, ptr @\d+", dump);
         Assert.Matches(@"%held\d* = and i1 %\d+, %area\.defined\d*", dump);
+    }
+
+    // An 'if' or 'while' on a value that may be undefined stops the run there. Production never
+    // meets the bit, so it never declares the stop.
+    [Theory]
+    [InlineData("if")]
+    [InlineData("while")]
+    public void ALiveBodyStopsOnAnUndefinedCondition(string keyword)
+    {
+        var dump = TestDump(keyword, "main");
+
+        Assert.Matches($@"br i1 %[\w.]+, label %{keyword}\.go\d*, label %{keyword}\.stop\d*", dump);
+        Assert.Matches(@"call void @suru_stop\(i32 \d+, i32 \d+, ptr @\d+\)\s+unreachable", dump);
+        Assert.Contains(@"c""undefined-condition\00""", dump);
+
+        Assert.DoesNotContain("suru_stop", Compile(Dump.Llvm, keyword));
     }
 
     /// <summary>

@@ -45,6 +45,19 @@ public readonly record struct Frame(string Kind, IReadOnlyList<(string Key, stri
     public const string Overflow = "overflow";
 
     /// <summary>
+    /// The run ended on purpose before its end, carrying the <c>line</c> and <c>column</c> it
+    /// stopped at and a <c>reason</c>. It stands in for <see cref="RunFinished"/>, which never
+    /// follows, so a stopped run is told apart from a crashed one.
+    /// </summary>
+    public const string Stopped = "stopped";
+
+    /// <summary>
+    /// A <see cref="Stopped"/> reason: an <c>if</c> or <c>while</c> whose condition is
+    /// <c>undefined</c>, where running either way would show a path the program may never take.
+    /// </summary>
+    public const string UndefinedCondition = "undefined-condition";
+
+    /// <summary>
     /// A value field's text when the program had no value: a <c>#view</c> or an <c>#assert</c>
     /// side that is <c>undefined</c>. No rendering of an <c>i64</c>, <c>f64</c> or <c>bool</c> can
     /// spell it, so it needs no field of its own.

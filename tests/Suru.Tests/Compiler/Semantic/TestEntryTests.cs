@@ -21,9 +21,6 @@ public class TestEntryTests
             entry => throw new Xunit.Sdk.XunitException($"expected errors, got an entry for '{entry.Name}'"),
             errors => errors);
 
-    private static string Error(int line, int column, string message) =>
-        $"{Source.Path}({line},{column}): {message}";
-
     // ---- which function ----
 
     [Fact]
@@ -94,11 +91,14 @@ public class TestEntryTests
     }
 
     // ---- the parameters ----
+    //
+    // A run has no caller, so a parameter nobody mocked is undefined. That is no error; the
+    // names are what a run stopped on an undefined condition tells you to mock.
 
     [Fact]
-    public void AParameterMockedBeforeItIsReadIsAccepted()
+    public void AParameterMockedBeforeItIsReadIsDefined()
     {
-        Prepared(
+        var entry = Prepared(
             """
             fn price(qty i64) i64 {
               #mock qty: 3
@@ -106,73 +106,67 @@ public class TestEntryTests
             }
             """,
             "price");
+
+        Assert.Empty(entry.Unmocked);
     }
 
     [Fact]
-    public void AParameterThatIsNeverReadNeedsNoMock()
+    public void AParameterThatIsNeverReadIsNotNamed()
     {
-        Prepared("fn f(n i64) void { }", "f");
+        Assert.Empty(Prepared("fn f(n i64) void { }", "f").Unmocked);
     }
 
     [Fact]
-    public void AParameterReadBeforeItIsMockedIsAnError()
+    public void AParameterReadBeforeItIsMockedIsUnmocked()
     {
-        Assert.Equal(
-            [Error(2, 18,
-                "'price' is under test and reads its parameter 'qty' before mocking it; " +
-                "add '#mock qty: <value>' above it")],
-            Errors(
-                """
-                fn price(qty i64) i64 {
-                  let total i64: qty * 2
-                  #mock qty: 3
-                  return total
-                }
-                """,
-                "price"));
+        var entry = Prepared(
+            """
+            fn price(qty i64) i64 {
+              let total i64: qty * 2
+              #mock qty: 3
+              return total
+            }
+            """,
+            "price");
+
+        Assert.Equal(["qty"], entry.Unmocked);
     }
 
     // A mock in an arm runs on only some paths.
     [Fact]
     public void AMockInsideABlockDoesNotCount()
     {
-        Assert.Equal(
-            [Error(5, 9,
-                "'f' is under test and reads its parameter 'n' before mocking it; " +
-                "add '#mock n: <value>' above it")],
-            Errors(
-                """
-                fn f(n i64) void {
-                  if true {
-                    #mock n: 1
-                  }
-                  #view n:
-                }
-                """,
-                "f"));
+        var entry = Prepared(
+            """
+            fn f(n i64) void {
+              if true {
+                #mock n: 1
+              }
+              #view n:
+            }
+            """,
+            "f");
+
+        Assert.Equal(["n"], entry.Unmocked);
     }
 
     [Fact]
     public void AMockWhoseValueReadsTheParameterIsARead()
     {
-        Assert.Equal(
-            [Error(2, 12,
-                "'f' is under test and reads its parameter 'n' before mocking it; " +
-                "add '#mock n: <value>' above it")],
-            Errors("fn f(n i64) void {\n  #mock n: n + 1\n}", "f"));
+        Assert.Equal(["n"], Prepared("fn f(n i64) void {\n  #mock n: n + 1\n}", "f").Unmocked);
     }
 
     [Fact]
-    public void EachUnmockedParameterIsReported()
+    public void EachUnmockedParameterIsNamedInOrder()
     {
-        Assert.Equal(2, Errors("fn f(a i64, b i64) i64 {\n  return a + b\n}", "f").Count);
+        Assert.Equal(["a", "b"], Prepared("fn f(a i64, b i64) i64 {\n  return b + a\n}", "f").Unmocked);
     }
 
     // Only the function under test has no caller: a callee's parameters are passed to it.
     [Fact]
     public void ACalleesParametersNeedNoMock()
     {
-        Prepared(
+        var entry = Prepared(
             """
             fn g(n i64) i64 {
               return n
@@ -183,6 +177,8 @@ public class TestEntryTests
             }
             """,
             "f");
+
+        Assert.Empty(entry.Unmocked);
     }
 
     // ---- the live set ----

@@ -13,14 +13,20 @@ namespace Suru.Compiler.Semantic;
 /// Their directives run and their lines are annotated; every other function runs its production
 /// body, and its lines are left alone.
 /// </param>
+/// <param name="Unmocked">
+/// The parameters of <paramref name="UnderTest"/> read before a <c>#mock</c> directly in its body
+/// gives them a value: the names a run stopped on an <c>undefined</c> condition tells you to mock.
+/// </param>
 public sealed record TestEntryPoint(
     string Name,
     FunctionDeclaration UnderTest,
-    IReadOnlySet<FunctionDeclaration> Live);
+    IReadOnlySet<FunctionDeclaration> Live,
+    IReadOnlyList<string> Unmocked);
 
 /// <summary>
-/// Chooses the function under test and checks that a run can call it. A run has no caller to pass
-/// arguments, so the function's own <c>#mock</c>s are where its parameters get their values.
+/// Chooses the function under test and works out what its run needs to know. A run has no caller
+/// to pass arguments, so a parameter the function's own <c>#mock</c>s do not set is
+/// <c>undefined</c>.
 /// <para>
 /// Runs after analysis, on a module that analyzed cleanly: it relies on each call's
 /// <see cref="CallExpression.Target"/> and <see cref="CallExpression.Mock"/>.
@@ -29,14 +35,8 @@ public sealed record TestEntryPoint(
 public static class TestEntry
 {
     public static Result<TestEntryPoint, IReadOnlyList<string>> Prepare(Module module, string function) =>
-        Resolve(module, function).AndThen(underTest =>
-        {
-            var errors = CheckParameters(module, underTest);
-            return errors.Count > 0
-                ? Result.Error<TestEntryPoint, IReadOnlyList<string>>(errors)
-                : Result.Ok<TestEntryPoint, IReadOnlyList<string>>(
-                    new TestEntryPoint(function, underTest, LiveSet(underTest)));
-        });
+        Resolve(module, function).Map(underTest =>
+            new TestEntryPoint(function, underTest, LiveSet(underTest), UnmockedParameters(underTest)));
 
     /// <summary>
     /// The declaration a qualified name selects. Two blocks in one function may each declare a
@@ -61,36 +61,32 @@ public static class TestEntry
     }
 
     /// <summary>
-    /// A parameter of the function under test has no value until a <c>#mock</c> gives it one, so
-    /// it must be mocked before it is read. The mock must sit directly in the body, where it runs
-    /// on every path: one inside an <c>if</c> arm might not.
+    /// The parameters of the function under test that are read before a <c>#mock</c> gives them a
+    /// value. They are the source of every <c>undefined</c> a run can meet, so a run stopped on one
+    /// names them as the inputs to mock.
     /// <para>
-    /// Stands in for the <c>undefined</c> value (Phase D.2 in doc/RD/todo_test.md), which will let
-    /// an unmocked parameter be read and absorb whatever it meets. Until then, the run passes a
-    /// placeholder that this check guarantees nothing reads. It errs on the strict side: a
-    /// nested block's own binding of the same name counts as a read.
+    /// A mock counts only directly in the body, where it runs on every path: one inside an
+    /// <c>if</c> arm might not. It errs on the side of naming too many, since a nested block's own
+    /// binding of the same name counts as a read.
     /// </para>
     /// </summary>
-    private static List<string> CheckParameters(Module module, FunctionDeclaration underTest)
+    private static List<string> UnmockedParameters(FunctionDeclaration underTest)
     {
-        var errors = new List<string>();
+        var unmocked = new List<string>();
 
         foreach (var parameter in underTest.Parameters)
         {
             foreach (var statement in underTest.Body.Statements)
             {
-                // Before the mock check, so '#mock n: n + 1' is a read of the placeholder.
+                // Before the mock check, so '#mock n: n + 1' is a read of the undefined value.
                 var read = FunctionBody.Within(statement)
                     .SelectMany(FunctionBody.Expressions)
                     .OfType<IdentifierExpression>()
-                    .FirstOrDefault(identifier => identifier.Name == parameter.Name);
+                    .Any(identifier => identifier.Name == parameter.Name);
 
-                if (read is not null)
+                if (read)
                 {
-                    errors.Add(
-                        $"{module.SourcePath}({read.Position.Line},{read.Position.Column}): " +
-                        $"'{underTest.Name}' is under test and reads its parameter '{parameter.Name}' " +
-                        $"before mocking it; add '#mock {parameter.Name}: <value>' above it");
+                    unmocked.Add(parameter.Name);
                     break;
                 }
 
@@ -99,7 +95,7 @@ public static class TestEntry
             }
         }
 
-        return errors;
+        return unmocked;
     }
 
     /// <summary>

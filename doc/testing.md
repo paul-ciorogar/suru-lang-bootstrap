@@ -126,26 +126,47 @@ and its lines are annotated. A function it calls is **inert** unless the test sa
 runs exactly as a production build would, its directives are comments, and its lines are left
 alone. [`#mock f() pass`](#pass) is how a test says otherwise.
 
-A test has no caller to pass the function its arguments, so **each parameter it reads must be
-mocked first**, by a `#mock` written directly in the body (not inside a block) above the first
-line that reads it:
+A test has no caller to pass the function its arguments, so **a parameter is `undefined` until
+a `#mock` gives it a value**. Mock the inputs the test is about and leave the rest:
 
 ```suru
-fn price(qty i64) i64 {
-  #mock qty: 3
-  let total i64: qty * 2
-  #view total: 6
-  return total
+fn area(width i64, height i64) i64 {
+  #mock width: 2                       // height is not mocked
+  #view width: 2
+  #view width * height: undefined
+  return width * height
 }
 ```
 
-Leave the mock out and the run is refused before it starts:
+`undefined` is not a number the compiler picked. It is "no value", and it **absorbs everything
+it takes part in**:
 
-```
-error: shop.suru(2,18): 'price' is under test and reads its parameter 'qty' before mocking it; add '#mock qty: <value>' above it
-```
+- **An operation on it is `undefined`**, including a comparison. `height = 1` is not `false`.
+  It is `undefined`, because the honest answer is "unknown".
+- **`#view` writes it** as `undefined`, the same way it writes `42`.
+- **`#assert` on it fails**, written `#assert(area, 6): fail, got undefined`, so an
+  under-mocked test is never green. An assert that the run never *reached* is still the neutral
+  `undefined`.
+- **Production code is not run on it.** A call to an inert function, or to `printLn`, with an
+  `undefined` argument evaluates the arguments and then skips the call, because production code
+  has nowhere to hold "unknown". A call that returns a value yields `undefined`, and a `void` one
+  is skipped silently, so nothing is printed.
+- **`and`/`or` with an `undefined` left side is `undefined`**, and the right side does not run.
+  Whether it would have run is exactly what is not known.
+- **An `if` or `while` whose condition is `undefined` stops the run** there. Taking either arm
+  would show a path the program may never take. Everything the run reported before the stop
+  keeps its value, every other directive is written `undefined`, and the test fails:
 
-Only the function under test needs this: a live callee is passed its arguments by its caller.
+  ```
+  0 passed, 0 failed, 1 undefined, 1 view written to shop.suru::price
+  error: shop.suru(4,3): 'price': the condition of this 'if' is undefined; mock 'qty' to run past it
+  ```
+
+  The names are the parameters of the function under test that are read before a `#mock`
+  directly in its body (not inside a block) gives them a value.
+
+Only the function under test starts with `undefined` parameters: a live callee is passed its
+arguments by its caller.
 
 Naming no function is an error for now
 (`name the function to test: 'suru test hello.suru::<function>'`), and so is naming a folder.
@@ -732,11 +753,5 @@ the first failure is the only one.
 `#view-step-N <expression>:` — a `#view` that keeps a counter of its own and shows the value
 from the Nth time execution reached it — is designed and not yet built. It is what the section
 above is really missing: a loop's `#view` can show the last pass, and nothing else.
-
-`undefined` exists so far only as the annotation above: a directive that did not report. The
-rest of it — `undefined` as a *value* that absorbs whatever it takes part in, so
-`#view param1 + param2:` with only `param1` mocked writes `undefined` rather than a number that
-looks like an answer — is designed but not built. Until it is, a function under test that reads
-a parameter it did not mock is refused (see [What a run tests](#what-a-run-tests)).
 
 All of these are described in [RD/todo_test.md](RD/todo_test.md).

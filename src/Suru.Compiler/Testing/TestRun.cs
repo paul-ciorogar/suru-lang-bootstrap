@@ -1,4 +1,5 @@
 using Suru.Compiler.Parse.Ast;
+using Suru.Compiler.Semantic;
 
 namespace Suru.Compiler.Testing;
 
@@ -34,15 +35,15 @@ public static class TestRun
     /// </summary>
     private const string Unknown = "";
 
-    /// <param name="live">
-    /// The functions whose directives the run executed. Only their lines are annotated: every
-    /// other function ran its production body, and writing <c>undefined</c> into its lines would
-    /// claim they were considered and not reached.
+    /// <param name="entry">
+    /// The function under test and the functions whose directives the run executed. Only their
+    /// lines are annotated: every other function ran its production body, and writing
+    /// <c>undefined</c> into its lines would claim they were considered and not reached.
     /// </param>
     public static TestResult Report(
-        Module module, IEnumerable<FunctionDeclaration> live, string sourcePath, ChannelRun run)
+        Module module, TestEntryPoint entry, string sourcePath, ChannelRun run)
     {
-        var directives = CollectDirectives(live);
+        var directives = CollectDirectives(entry.Live);
 
         // Keyed by position rather than by line, though a line carries one directive: the
         // column is what finds the '#' once a frame carries a position of its own, and the
@@ -56,6 +57,7 @@ public static class TestRun
         var outcomes = new Dictionary<int, bool>();
         var failureText = new Dictionary<int, string>();
         bool started = false, finished = false;
+        string? stop = null;
 
         var pending = new HashSet<int>(directives.Keys);
 
@@ -68,6 +70,9 @@ public static class TestRun
                     continue;
                 case Frame.RunFinished:
                     finished = true;
+                    continue;
+                case Frame.Stopped:
+                    stop = Stop(entry, sourcePath, frame);
                     continue;
                 case Frame.Overflow:
                     // The one thing a directive must never be annotated for: the program had a
@@ -135,16 +140,19 @@ public static class TestRun
             }
         }
 
-        if (!started && !finished)
+        if (!started && !finished && stop is null)
             throw new TestChannelException(
                 "The program connected to the test channel and never began its body.");
 
         // run-finished is what tells two silences apart. After it, an unreported directive is
         // 'undefined' — never reached — an answer that needs no notion of a branch, so it will
         // hold for an unreached '#view-step-N' or an unmocked parameter too. Without it the
-        // program died on the way, and nothing is known about the line at all.
+        // program died on the way, and nothing is known about the line at all. A stop ends the
+        // run as deliberately as finishing does: everything before it is known, and nothing
+        // after it was reached.
+        var ended = finished || stop is not null;
         foreach (var id in pending)
-            annotations[directives[id].Position] = finished ? Undefined : Unknown;
+            annotations[directives[id].Position] = ended ? Undefined : Unknown;
 
         Annotate(sourcePath, annotations);
 
@@ -156,10 +164,62 @@ public static class TestRun
             run.Output, run.ExitCode, failures,
             passed: outcomes.Values.Count(held => held),
             views: viewed.Count,
-            undefined: finished ? pending.Count : 0,
-            crashed: !finished,
-            unreported: finished ? 0 : pending.Count);
+            undefined: ended ? pending.Count : 0,
+            crashed: !ended,
+            unreported: ended ? 0 : pending.Count,
+            stop: stop);
     }
+
+    /// <summary>
+    /// The diagnostic for a run that stopped, positioned at the statement it stopped at. A frame
+    /// carries a position rather than an id, since only directives have ids, so the statement is
+    /// found by its position among the live functions' code; one that is not there is a frame
+    /// about code this run does not have.
+    /// </summary>
+    private static string Stop(TestEntryPoint entry, string sourcePath, Frame frame)
+    {
+        var reason = Field(frame, "reason");
+        if (reason != Frame.UndefinedCondition)
+            throw new TestChannelException(
+                $"The test channel sent a '{frame.Kind}' for a reason this compiler does not know: '{reason}'.");
+
+        var position = new SourcePosition(Number(frame, "line"), Number(frame, "column"));
+        var keyword = entry.Live
+            .SelectMany(FunctionBody.Statements)
+            .Where(statement => statement.Position == position)
+            .Select(statement => statement switch
+            {
+                IfStatement => "if",
+                WhileStatement => "while",
+                _ => null,
+            })
+            .FirstOrDefault(keyword => keyword is not null)
+            ?? throw new TestChannelException(
+                $"The test channel reported a stop at {position.Line},{position.Column}, " +
+                "where this program has no 'if' or 'while'.");
+
+        // The parameters nobody mocked are the only source of 'undefined' yet, so they are the
+        // whole of the advice.
+        var advice = entry.Unmocked.Count == 0 ? "" : $"; mock {Names(entry.Unmocked)} to run past it";
+
+        return $"{sourcePath}({position.Line},{position.Column}): '{entry.Name}': " +
+               $"the condition of this '{keyword}' is undefined{advice}";
+    }
+
+    /// <summary><c>'a'</c>, <c>'a' and 'b'</c>, <c>'a', 'b' and 'c'</c>.</summary>
+    private static string Names(IReadOnlyList<string> names)
+    {
+        var quoted = names.Select(name => $"'{name}'").ToList();
+        return quoted.Count == 1
+            ? quoted[0]
+            : $"{string.Join(", ", quoted[..^1])} and {quoted[^1]}";
+    }
+
+    private static int Number(Frame frame, string key) =>
+        int.TryParse(Field(frame, key), out var number)
+            ? number
+            : throw new TestChannelException(
+                $"The test channel sent a '{frame.Kind}' whose {key} is not a number: '{frame[key]}'.");
 
     /// <summary>
     /// The directive a frame is about. A frame carries only an id, so one this does not find is

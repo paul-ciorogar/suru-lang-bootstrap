@@ -7,7 +7,7 @@ namespace Suru.Compiler.Testing;
 public sealed class TestResult
 {
     /// <summary>Compiled, ran to the end, and every assertion held.</summary>
-    public bool Success => Errors.Count == 0 && Failed == 0 && ExitCode == 0 && !Crashed;
+    public bool Success => Errors.Count == 0 && Failed == 0 && ExitCode == 0 && !Crashed && !Stopped;
 
     /// <summary>Compile errors, or a reason the program could not be run.</summary>
     public IReadOnlyList<string> Errors { get; private init; } = [];
@@ -44,6 +44,15 @@ public sealed class TestResult
     public int Unreported { get; private init; }
 
     /// <summary>
+    /// Why the run stopped on purpose before its end, as a positioned diagnostic, or null when it
+    /// did not. A stopped run fails without having crashed: everything up to the stop is known,
+    /// so its lines are annotated, and an under-mocked test is never green.
+    /// </summary>
+    public string? Stop { get; private init; }
+
+    public bool Stopped => Stop is not null;
+
+    /// <summary>
     /// What the program itself printed. Verbatim — its output and its records travel on
     /// different file descriptors, so there is nothing to take out.
     /// </summary>
@@ -61,7 +70,7 @@ public sealed class TestResult
 
     internal static TestResult Ran(
         string output, int exitCode, IReadOnlyList<string> failures,
-        int passed, int views, int undefined, bool crashed, int unreported) =>
+        int passed, int views, int undefined, bool crashed, int unreported, string? stop) =>
         new()
         {
             Output = output,
@@ -73,5 +82,6 @@ public sealed class TestResult
             Undefined = undefined,
             Crashed = crashed,
             Unreported = unreported,
+            Stop = stop,
         };
 }

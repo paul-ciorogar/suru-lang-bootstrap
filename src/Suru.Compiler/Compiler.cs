@@ -78,7 +78,7 @@ public class Compiler
 
         try
         {
-            return TestRun.Report(module, entry.Live, _sourcePath, run);
+            return TestRun.Report(module, entry, _sourcePath, run);
         }
         catch (TestChannelException ex)
         {

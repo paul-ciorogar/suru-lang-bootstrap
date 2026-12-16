@@ -54,6 +54,8 @@ public sealed partial class CodeGenerator
     private readonly LLVMValueRef _frameEndFn;
     private readonly LLVMTypeRef _fieldType;
     private readonly LLVMValueRef _fieldFn;
+    private readonly LLVMTypeRef _stopType;
+    private readonly LLVMValueRef _stopFn;
 
     /// <summary>
     /// Interned string constants, per module rather than per function, so the same text is one
@@ -111,6 +113,11 @@ public sealed partial class CodeGenerator
             // printf-shaped on purpose, so it takes the same format strings printLn uses.
             _fieldType = LLVMTypeRef.CreateFunction(LLVMTypeRef.Void, [ptrType, ptrType], true);
             _fieldFn = _llvmModule.AddFunction("suru_field", _fieldType);
+
+            // void suru_stop(int line, int column, const char *reason): never returns.
+            _stopType = LLVMTypeRef.CreateFunction(
+                LLVMTypeRef.Void, [LLVMTypeRef.Int32, LLVMTypeRef.Int32, ptrType]);
+            _stopFn = _llvmModule.AddFunction("suru_stop", _stopType);
         }
     }
 
@@ -165,9 +172,10 @@ public sealed partial class CodeGenerator
     /// <summary>
     /// A test run starts at the function under test, not at <c>main</c>, and calls its live body.
     /// <para>
-    /// It has no caller to pass arguments, so each is a defined zero the analyzer's parameter
-    /// rule guarantees is overwritten by a <c>#mock</c> before it is read. Its result has nowhere
-    /// to go: a run reports through its directives.
+    /// It has no caller to pass arguments, so each one is <c>undefined</c> until a <c>#mock</c>
+    /// gives it a value. That is the user's choice, not an error: an input a test does not care
+    /// about stays unknown, rather than becoming a zero that looks like an answer. Its result has
+    /// nowhere to go, because a run reports through its directives.
     /// </para>
     /// </summary>
     private void CallUnderTest(FunctionEmitter wrapper, TestEntryPoint entry)
@@ -181,7 +189,7 @@ public sealed partial class CodeGenerator
             LLVMValueRef.CreateConstStruct(
                 [LLVMValueRef.CreateConstNull(LlvmType(parameter.Type
                     ?? throw new CodegenException($"parameter '{parameter.Name}' at {parameter.Position} was never typed"))),
-                 True],
+                 False],
                 false))];
 
         wrapper.Call(underTest.Live, underTest.LiveType, placeholders);
@@ -352,6 +360,9 @@ public sealed partial class CodeGenerator
 
     /// <summary>The defined bit of every literal and constant.</summary>
     private static LLVMValueRef True => LLVMValueRef.CreateConstInt(LLVMTypeRef.Int1, 1ul, false);
+
+    /// <summary>The defined bit of a parameter of the function under test.</summary>
+    private static LLVMValueRef False => LLVMValueRef.CreateConstInt(LLVMTypeRef.Int1, 0ul, false);
 
     private static LLVMIntPredicate IntPredicate(BinaryOperator op) => op switch
     {

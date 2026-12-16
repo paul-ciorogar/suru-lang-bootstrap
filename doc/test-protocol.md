@@ -66,6 +66,7 @@ Program → harness. Every frame carries `kind` plus the fields in its row.
 | `view` | `id`, `value` | what a `#view` saw |
 | `assert` | `id`, `outcome` (`pass`/`fail`), `actual`, `expected` | what an `#assert` decided |
 | `run-finished` | `run`, `exit` | the body ran to the end |
+| `stopped` | `line`, `column`, `reason` | the run ended on purpose here; no `run-finished` follows |
 | `overflow` | `key` | a frame did not fit, and its payload was dropped rather than truncated |
 
 A value field (`value`, `actual`, `expected`) holds the value as the program renders it, or the
@@ -86,6 +87,19 @@ decided by comparing two `printf`-rendered strings is not the equality the progr
 inferred from the *absence* of a record, which cannot distinguish "the branch was not taken"
 from "the process never got there". With this event, absence-after-finished is `undefined` and
 absence-without-finished is a crash.
+
+`stopped` is the one way a run ends on purpose before its end. The program sends it and exits
+with 1. Like `run-finished`, it says the silence after it is no accident: absence-after-stopped
+is `undefined` too, and directives that reported keep their values. `line` and `column` are the
+1-based position of the statement it stopped at. That is a position rather than an `id`, because
+only directives have ids. `reason` says why:
+
+| `reason` | |
+| --- | --- |
+| `undefined-condition` | an `if` or `while` whose condition is `undefined`; taking either way would show a path the program may never take |
+
+A reason the reader does not know is an error, not something to skip: unlike an unknown `kind`,
+the run has already ended, and a reader cannot report it without knowing why.
 
 `overflow` is the shim admitting defeat. A frame accumulates in a fixed buffer, because
 `Content-Length` has to precede the body, and a buffer can be too small. The one thing the format
@@ -132,8 +146,8 @@ It looks redundant and is not, for the reader:
 | [`TestChannel`](../src/Suru.Compiler/Testing/TestChannel.cs) | the harness end: listen, start the child, read both its channels at once |
 
 The shim is the reason this document exists. It writes frames in C — a constructor connects to
-`SURU_TEST_CHANNEL`, `suru_frame_begin` / `suru_field` / `suru_frame_end` accumulate and send one
-— and with no such variable in its environment every one of those is a no-op, so a test binary
+`SURU_TEST_CHANNEL`, `suru_frame_begin` / `suru_field` / `suru_frame_end` accumulate and send one,
+and `suru_stop` sends a `stopped` frame and exits — and with no such variable in its environment every one of those is a no-op, so a test binary
 run by hand still runs and simply says nothing.
 
 `FrameReader` is a cursor rather than a parser over a buffer, because a socket read ends wherever

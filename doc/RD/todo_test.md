@@ -18,7 +18,8 @@ below lands, those are where its behaviour gets written down.
 | Records over a unix socket, framed protocol, crash vs `undefined` | built | [Phase A](#phase-a--one-shot-over-the-socket) |
 | `#mock f()`: mocking a function call | built (`pass` runs live since D.1) | [Phase C](#phase-c--mocking-a-function-call) |
 | The function under test, live and inert bodies (D.1) | built | [Phase D](#d1-the-function-under-test-working-copy-only) |
-| `undefined` as a value, the spec file, saved tests (D.2–D.6) | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
+| `undefined` as a value (D.2) | built | [Phase D](#d2-the-undefined-value) |
+| The spec file, saved tests (D.3–D.6) | decided, not built | [Phase D](#phase-d--tests-are-functions-test-data-is-a-spec) |
 | One binary serving many runs (the LSP loop) | planned, after D | [Phase B](#phase-b--one-binary-many-runs) |
 | Fail-fast asserts, `#view-step-N` | decided, not built | [Later](#later-designed-not-scheduled) |
 | Mocking a constant | decided, not built | [Later](#later-designed-not-scheduled) |
@@ -811,7 +812,8 @@ any nested block, before the first statement that reads it.
       (`no function 'x' in …`, and `'outer.h' names more than one function in …` for two blocks
       each declaring `h`) and checks the parameters. The read is reported at its position:
       `'price' is under test and reads its parameter 'qty' before mocking it; add '#mock qty: <value>' above it`.
-      The wrapper passes zeros, which the rule guarantees are never read. A function declared in
+      The wrapper passes zeros, which the rule guarantees are never read. (D.2's **Turn it on**
+      has since removed the rule: an unmocked parameter is `undefined`.) A function declared in
       unreachable code is now emitted too, so it can be selected. D.2's **Turn it on** removes
       the rule.
 - [x] **Live and inert bodies** *(~4h)* — each function is emitted twice in test mode,
@@ -934,7 +936,7 @@ defined zeros, so each task before it lands with no change to any run's results.
       yet, so `TestChannelTests.AnUndefinedValueIsViewedAndFailsItsAssert` drives the harness
       with a C child sending exactly what the emitted code would, and
       `DumpIntegrationTests.ALiveBodyReportsAnUndefinedValueAsSuch` checks the IR.
-- [ ] **Control flow on `undefined`** *(~2.5h)* — an `if` or `while` whose condition is undefined
+- [x] **Control flow on `undefined`** *(~2.5h)* — an `if` or `while` whose condition is undefined
       **stops the run** there (*decided*). The emitted code calls the shim's `suru_stop(line,
       column, reason)`, which sends a `stopped` event with the condition's position and the
       reason `undefined-condition`, then ends the process with `exit(1)`, so `run-finished` is
@@ -953,7 +955,18 @@ defined zeros, so each task before it lands with no change to any run's results.
       **failed** test without counting as crashed, so an under-mocked test is never green, and it
       saves nothing. *Rejected:* running neither arm, which makes a `while` loop vanish, and
       running both, which is meaningless once the arms assign.
-- [ ] **Turn it on** *(~2h)* — the wrapper passes every parameter of the function under test as
+      *Done:* `Decided` guards a live condition whose bit is not a constant `true`. It branches into
+      `if.go` or `while.go`, or else into `if.stop` / `while.stop`, which calls `suru_stop` and then
+      `unreachable`. The position is the `if`/`while` keyword's, which is the statement's, and
+      `TestRun` finds the statement by it among the live functions' code to name the keyword.
+      `TestEntry` returns the unmocked names beside its errors as `TestEntryPoint.Unmocked`, so
+      `TestRun.Report` now takes the whole entry. A reason other than `undefined-condition`, or a
+      position with no `if`/`while`, is a channel error. The CLI prints the stop in place of
+      `the program exited with 1`. Nothing produces the value yet, so
+      `TestChannelTests.ARunStoppedOnAnUndefinedConditionKeepsWhatItReported` calls the real
+      `suru_stop` from a C child, and `DumpIntegrationTests.ALiveBodyStopsOnAnUndefinedCondition`
+      checks the IR.
+- [x] **Turn it on** *(~2h)* — the wrapper passes every parameter of the function under test as
       undefined, `{ 0, false }`, and the D.1 parameter rule is removed. `CheckParameters` survives
       only as the source of the names in the stop diagnostic, and `TestEntryTests` changes to
       match. A fixture, `tests/fixtures/undefined/`, run through `GetTestRun` twice: a parameter
@@ -962,6 +975,12 @@ defined zeros, so each task before it lands with no change to any run's results.
       `if`. Docs: `doc/testing.md` (the parameter rule becomes the `undefined` value, and the
       stopped run), `CLAUDE.md` (the test-mode paragraph's parameter sentence and the
       `TestEntry` wording), `CHANGELOG.md`.
+      *Done:* `TestEntry.Prepare` no longer fails on a parameter. `UnmockedParameters` gives
+      names only, and they become `TestEntryPoint.Unmocked`. LLVM prints the wrapper's
+      `{ i64 0, i1 false }` as `zeroinitializer`. The fixture has one function per case, plus a
+      mocked parameter for contrast and a stop at a `while` that names two parameters.
+      `UndefinedTests` checks each case's lines, its output and its counts, and that a rerun
+      reproduces them.
 
 #### D.3 The spec file and `#save`
 
