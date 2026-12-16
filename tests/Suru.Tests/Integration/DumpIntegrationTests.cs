@@ -168,20 +168,42 @@ public class DumpIntegrationTests : IDisposable
     [Fact]
     public void ALiveBodyTakesAndReturnsTaggedValues()
     {
-        // A copy, because a test run rewrites the source it is given.
-        var source = Path.Combine(_buildDir, "live", "main.suru");
-        Directory.CreateDirectory(Path.GetDirectoryName(source)!);
-        File.Copy(CompiledFixtures.FixturePath("mock-function"), source);
+        var dump = TestDump("mock-function", "price");
 
-        var writer = new StringWriter();
-        var result = new SuruCompiler(source, new DumpOptions(Dump.Llvm, writer))
-            .Test(Path.Combine(_buildDir, "live"), "price");
-        var dump = writer.ToString();
-
-        Assert.True(result.Success, string.Join("\n", result.Errors));
         Assert.Contains("define internal { i64, i1 } @price.live({ i64, i1 } %qty)", dump);
         Assert.Contains("define internal i64 @price(i64 %qty)", dump);
         Assert.Contains("call { i64, i1 } @price.live({ i64, i1 } { i64 0, i1 true })", dump);
+    }
+
+    // Production code cannot hold the bit, so a live body runs it only on defined arguments, and
+    // a result it did not compute comes back undefined.
+    [Fact]
+    public void ALiveBodyRunsAnInertCallOnlyOnDefinedArguments()
+    {
+        var dump = TestDump("live-calls", "main");
+
+        Assert.Contains("br i1 %x.defined, label %square.run, label %square.end", dump);
+        Assert.Matches(@"%square\d* = phi i64 \[ %square\d*, %square\.run \], \[ 0, %body \]", dump);
+        Assert.Contains("label %report.run, label %report.end", dump);
+        Assert.Contains("label %printLn.run, label %printLn.end", dump);
+    }
+
+    /// <summary>
+    /// The LLVM dump of a test run, on a copy of the fixture, because a test run rewrites the
+    /// source it is given.
+    /// </summary>
+    private string TestDump(string fixture, string function)
+    {
+        var dir = Path.Combine(_buildDir, $"{fixture}-{function}");
+        var source = Path.Combine(dir, "main.suru");
+        Directory.CreateDirectory(dir);
+        File.Copy(CompiledFixtures.FixturePath(fixture), source);
+
+        var writer = new StringWriter();
+        var result = new SuruCompiler(source, new DumpOptions(Dump.Llvm, writer)).Test(dir, function);
+
+        Assert.True(result.Success, string.Join("\n", result.Errors));
+        return writer.ToString();
     }
 
     private string Compile(Dump stages, string fixture = "print") =>

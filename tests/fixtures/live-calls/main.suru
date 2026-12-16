@@ -1,0 +1,19 @@
+// Calls from a live body into production code. Run as 'suru test main.suru::main', every call
+// here is uncovered, so each callee runs inert, and each is handed a variable, whose defined bit
+// is only known at runtime: the call is guarded, and production prints the same either way.
+
+fn square(n i64) i64 {
+  return n * n
+}
+
+fn report(n i64) void {
+  printLn(n)
+}
+
+fn main() void {
+  let x i64: 4
+  let y i64: square(x) + 1
+  printLn(y)                            // 17
+  report(square(y - 14))                // 9
+  printLn(square(x) = 16)               // true
+}

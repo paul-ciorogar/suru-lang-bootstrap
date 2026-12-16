@@ -17,6 +17,7 @@ public class LiveBodyTests(CompiledFixtures fixtures)
     [InlineData("functions")]
     [InlineData("constants")]
     [InlineData("print")]
+    [InlineData("live-calls")]
     public void ALiveMainPrintsWhatProductionPrints(string fixture)
     {
         var production = Executable.Run(fixtures.GetExecutable(fixture));

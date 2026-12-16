@@ -588,7 +588,9 @@ public sealed partial class CodeGenerator
         /// <para>
         /// Only a live body's values carry a defined bit, so a <c>pass</c> hands its arguments
         /// over tagged and takes its result back tagged, and every other call passes the bare
-        /// values production code expects.
+        /// values production code expects. Production code cannot be told that a value is
+        /// undefined, so an inert callee handed one is not run at all: its result is undefined,
+        /// and a <c>void</c> one is skipped.
         /// </para>
         /// </summary>
         private Emitted EmitCall(CallExpression call)
@@ -621,38 +623,92 @@ public sealed partial class CodeGenerator
                     break;
             }
 
-            var passed = mock?.Kind == MockKind.Pass;
-            var type = passed ? function.LiveType : function.Type;
+            var isVoid = TypeOf(call) == SuruType.Void;
 
-            // Typed explicitly: BuildCall2 also has a span overload, and a collection expression
-            // cannot choose between them.
-            LLVMValueRef[] values = passed
-                ? [.. arguments.Select(Pack)]
-                : [.. arguments.Select(argument => argument.Raw)];
-
-            if (TypeOf(call) == SuruType.Void)
+            if (mock?.Kind == MockKind.Pass)
             {
-                _builder.BuildCall2(type, target, values, "");
-                return default;
+                // Typed explicitly: BuildCall2 also has a span overload, and a collection
+                // expression cannot choose between them.
+                LLVMValueRef[] tagged = [.. arguments.Select(Pack)];
+                if (isVoid)
+                {
+                    _builder.BuildCall2(function.LiveType, target, tagged, "");
+                    return default;
+                }
+
+                return Unpack(_builder.BuildCall2(function.LiveType, target, tagged, call.Name), call.Name);
             }
 
-            var result = _builder.BuildCall2(type, target, values, call.Name);
-            return passed ? Unpack(result, call.Name) : Known(result);
+            LLVMValueRef[] values = [.. arguments.Select(argument => argument.Raw)];
+            return RunIfDefined(
+                AllDefined(arguments),
+                call.Name,
+                () => _builder.BuildCall2(function.Type, target, values, isVoid ? "" : call.Name),
+                isVoid);
         }
 
         /// <summary>
+        /// Production code — an inert body, a builtin — run only when every value it is handed
+        /// is defined, since it has nowhere to keep the bit. Its result is undefined when it did
+        /// not run.
+        /// <para>
+        /// An inert body and every value in it are always defined, so there it is simply run: the
+        /// production emission has no branch here.
+        /// </para>
+        /// </summary>
+        /// <param name="run">Emits the code; its value is ignored when <paramref name="isVoid"/>.</param>
+        private Emitted RunIfDefined(LLVMValueRef defined, string name, Func<LLVMValueRef> run, bool isVoid)
+        {
+            if (!_live || IsTrue(defined))
+            {
+                var result = run();
+                return isVoid ? default : Known(result);
+            }
+
+            var function = _builder.InsertBlock.Parent;
+            var runBlock = function.AppendBasicBlock($"{name}.run");
+            var endBlock = function.AppendBasicBlock($"{name}.end");
+
+            var skippedFrom = _builder.InsertBlock;
+            _builder.BuildCondBr(defined, runBlock, endBlock);
+
+            _builder.PositionAtEnd(runBlock);
+            var raw = run();
+            var ranFrom = _builder.InsertBlock;
+            _builder.BuildBr(endBlock);
+
+            _builder.PositionAtEnd(endBlock);
+            if (isVoid)
+                return default;
+
+            // The skipped edge's value is never read: its defined bit is false.
+            var phi = _builder.BuildPhi(raw.TypeOf, name);
+            phi.AddIncoming([raw, LLVMValueRef.CreateConstNull(raw.TypeOf)], [ranFrom, skippedFrom], 2);
+            return new Emitted(phi, defined);
+        }
+
+        private LLVMValueRef AllDefined(IEnumerable<Emitted> values) =>
+            _live ? values.Aggregate(True, (all, value) => Both(all, value.Defined)) : default;
+
+        /// <summary>
         /// The builtin is <c>void</c>, so <c>skip</c> is the one mock that changes it: the argument
-        /// still runs, as at any mocked call, and nothing is printed.
+        /// still runs, as at any mocked call, and nothing is printed. An undefined argument prints
+        /// nothing either, as at any production call handed one; the program's own output never
+        /// shows a value production could not have printed.
         /// </summary>
         private void EmitPrintLn(CallExpression call)
         {
             var arg = call.Args[0];
-            var value = EmitExpr(arg).Raw;
+            var value = EmitExpr(arg);
             if (_live && call.Mock?.Kind == MockKind.Skip)
                 return;
 
-            var (format, argument) = Render(value, TypeOf(arg));
-            Printf(format + "\n", argument);
+            RunIfDefined(value.Defined, call.Name, () =>
+            {
+                var (format, argument) = Render(value.Raw, TypeOf(arg));
+                Printf(format + "\n", argument);
+                return default;
+            }, isVoid: true);
         }
 
         private void EmitView(ViewDirective view)

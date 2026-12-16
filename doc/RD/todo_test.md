@@ -906,11 +906,18 @@ defined zeros, so each task before it lands with no change to any run's results.
       the bare value, each until its own task below. `LiveBodyTests` runs eight fixtures'
       `main` live and compares the output with production, and
       `DumpIntegrationTests.ALiveBodyTakesAndReturnsTaggedValues` checks the signatures.
-- [ ] **Calls** *(~1h)* — (a `pass` call's tagged arguments and result came with the
+- [x] **Calls** *(~1h)* — (a `pass` call's tagged arguments and result came with the
       representation.) A call to an inert body or to `printLn` with any undefined
       argument evaluates its arguments and then **does not run the callee**, because production
       code cannot hold the tag. A non-`void` call yields undefined. A `void` call is skipped
       silently.
+      *Done:* `RunIfDefined` branches around the call on the AND of its arguments' bits, into
+      `square.run` / `square.end` (`printLn.run` for the builtin). A non-`void` result is a phi
+      whose skipped edge carries a zero that is never read, since its bit is the same AND. When
+      every bit is the constant `true`, as for literals and constants, there is no branch at all.
+      The `live-calls` fixture calls an inert function on a variable from a live `main`.
+      `LiveBodyTests` checks it prints what production prints, and
+      `DumpIntegrationTests.ALiveBodyRunsAnInertCallOnlyOnDefinedArguments` checks the guard.
 - [ ] **Frames and annotations** *(~1.5h)* — a `view` frame can carry the value `undefined`, and
       `#view` writes it. An `#assert` with an undefined side is a **failure** (an under-mocked
       test must never be silently green), and is written
