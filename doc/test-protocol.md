@@ -68,6 +68,13 @@ Program → harness. Every frame carries `kind` plus the fields in its row.
 | `run-finished` | `run`, `exit` | the body ran to the end |
 | `overflow` | `key` | a frame did not fit, and its payload was dropped rather than truncated |
 
+A value field (`value`, `actual`, `expected`) holds the value as the program renders it, or the
+word **`undefined`** when the program has no value: in a test build a value the test never
+supplied, such as a parameter nobody mocked, is carried as unknown rather than given a default.
+No rendering of an `i64`, `f64` or `bool` can spell that word, so it needs no field of its own,
+and the reader passes it through like any other value. A type whose values can (a string) will
+have to revisit this. An `assert` with an `undefined` side is always a `fail`.
+
 `id` is the per-module number the parser assigns each `#view` and `#assert` in source order,
 which is how the driver finds the line to annotate.
 

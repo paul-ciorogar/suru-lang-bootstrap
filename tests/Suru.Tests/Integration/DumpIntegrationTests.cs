@@ -188,6 +188,18 @@ public class DumpIntegrationTests : IDisposable
         Assert.Contains("label %printLn.run, label %printLn.end", dump);
     }
 
+    // A directive reads the bit too: a value it does not have goes on the wire as a word, and an
+    // assert with an undefined side fails whatever the raw values hold.
+    [Fact]
+    public void ALiveBodyReportsAnUndefinedValueAsSuch()
+    {
+        var dump = TestDump("directives", "main");
+
+        Assert.Contains(@"c""undefined\00""", dump);
+        Assert.Matches(@"%\d+ = select i1 %area\.defined\d*, ptr @\d+, ptr @\d+", dump);
+        Assert.Matches(@"%held\d* = and i1 %\d+, %area\.defined\d*", dump);
+    }
+
     /// <summary>
     /// The LLVM dump of a test run, on a copy of the fixture, because a test run rewrites the
     /// source it is given.
@@ -202,7 +214,8 @@ public class DumpIntegrationTests : IDisposable
         var writer = new StringWriter();
         var result = new SuruCompiler(source, new DumpOptions(Dump.Llvm, writer)).Test(dir, function);
 
-        Assert.True(result.Success, string.Join("\n", result.Errors));
+        // Built and run, not necessarily green: a fixture's failing assert is part of what it shows.
+        Assert.Empty(result.Errors);
         return writer.ToString();
     }
 

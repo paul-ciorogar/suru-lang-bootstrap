@@ -221,6 +221,52 @@ public class TestChannelTests : IClassFixture<CChildren>
             """, File.ReadAllText(sourcePath));
     }
 
+    /// <summary>
+    /// What a live body sends for a value it does not have: the word as the format, the value's
+    /// raw bits still passed and dropped, as the emitted code does. A '#view' shows it, and an
+    /// '#assert' on it is a failure rather than the neutral 'undefined' of an unreached one.
+    /// </summary>
+    [Fact]
+    public void AnUndefinedValueIsViewedAndFailsItsAssert()
+    {
+        var child = _children.Build("undefined-values", """
+            int main(void)
+            {
+                begin("run-started"); suru_field("run", "%d", 0); suru_frame_end();
+                begin("view"); suru_field("id", "%d", 0); suru_field("value", "undefined", 7LL); suru_frame_end();
+                begin("assert"); suru_field("id", "%d", 1); suru_field("outcome", "%s", "fail");
+                suru_field("actual", "undefined", 50LL); suru_field("expected", "%lld", 50LL); suru_frame_end();
+                begin("run-finished"); suru_field("run", "%d", 0); suru_field("exit", "%d", 0); suru_frame_end();
+                return 0;
+            }
+            """);
+
+        var run = TestChannel.Run(child, TestOptions.Default);
+        Assert.Equal(Frame.Undefined, run.Frames[1]["value"]);
+
+        var sourcePath = Write("undefined-values.suru", """
+            fn main() void {
+              let total i64: 50
+              #view total:
+              #assert(total, 50): pass
+            }
+
+            """);
+        var result = Report(sourcePath, run);
+
+        Assert.Equal(["undefined-values.suru(4,3): assert failed: expected 50, got undefined"],
+            result.Failures.Select(Path.GetFileName));
+        Assert.Equal(0, result.Undefined);
+        Assert.Equal("""
+            fn main() void {
+              let total i64: 50
+              #view total: undefined
+              #assert(total, 50): fail, got undefined
+            }
+
+            """, File.ReadAllText(sourcePath));
+    }
+
     [Fact]
     public void GarbageOnTheChannelIsAFrameError()
     {

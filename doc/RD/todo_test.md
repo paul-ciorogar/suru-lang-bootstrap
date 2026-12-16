@@ -918,12 +918,22 @@ defined zeros, so each task before it lands with no change to any run's results.
       The `live-calls` fixture calls an inert function on a variable from a live `main`.
       `LiveBodyTests` checks it prints what production prints, and
       `DumpIntegrationTests.ALiveBodyRunsAnInertCallOnlyOnDefinedArguments` checks the guard.
-- [ ] **Frames and annotations** *(~1.5h)* — a `view` frame can carry the value `undefined`, and
+- [x] **Frames and annotations** *(~1.5h)* — a `view` frame can carry the value `undefined`, and
       `#view` writes it. An `#assert` with an undefined side is a **failure** (an under-mocked
       test must never be silently green), and is written
       `#assert(total, 50): fail, got undefined` (*decided*). An *unreached* assert keeps its plain
       `undefined`, which is neutral, so the two never share a spelling. `doc/test-protocol.md`
       gains the `undefined` value.
+      *Done:* the value is the word `undefined` in the field itself (`Frame.Undefined`), not a
+      field of its own, since no `i64`, `f64` or `bool` rendering can spell it. The emitted code
+      selects the field's format at runtime between the value's own and the word, and still
+      passes the raw value, which `printf` drops when the format has no conversion. A constant
+      `true` bit selects nothing, so a frame of defined values is unchanged. An assert's outcome
+      is `pass` only when it is equal **and** both sides are defined. `TestRun` needed no change:
+      `fail, got undefined` falls out of the existing failure text. Nothing produces the value
+      yet, so `TestChannelTests.AnUndefinedValueIsViewedAndFailsItsAssert` drives the harness
+      with a C child sending exactly what the emitted code would, and
+      `DumpIntegrationTests.ALiveBodyReportsAnUndefinedValueAsSuch` checks the IR.
 - [ ] **Control flow on `undefined`** *(~2.5h)* — an `if` or `while` whose condition is undefined
       **stops the run** there (*decided*). The emitted code calls the shim's `suru_stop(line,
       column, reason)`, which sends a `stopped` event with the condition's position and the

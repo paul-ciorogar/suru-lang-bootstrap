@@ -713,10 +713,10 @@ public sealed partial class CodeGenerator
 
         private void EmitView(ViewDirective view)
         {
-            var (format, argument) = Render(EmitExpr(view.Subject).Raw, TypeOf(view.Subject));
+            var (format, argument) = RenderOnWire(EmitExpr(view.Subject), TypeOf(view.Subject));
 
             WriteFrame(Frame.View,
-                ("id", "%d", Int32(view.Id)),
+                ("id", String("%d"), Int32(view.Id)),
                 ("value", format, argument));
         }
 
@@ -725,28 +725,35 @@ public sealed partial class CodeGenerator
         /// turned up without evaluating anything itself. The program does the comparison, not the
         /// driver on printed text: <c>%g</c> rounds, and two <c>f64</c>s that print alike need not
         /// be equal.
+        /// <para>
+        /// A side that is undefined fails the assertion, whatever the raw values happen to hold:
+        /// an under-mocked test must never be silently green.
+        /// </para>
         /// </summary>
         private void EmitAssert(AssertDirective assert)
         {
             var type = TypeOf(assert.Actual);
-            var actual = EmitExpr(assert.Actual).Raw;
-            var expected = EmitExpr(assert.Expected).Raw;
+            var actual = EmitExpr(assert.Actual);
+            var expected = EmitExpr(assert.Expected);
 
             var equal = type == SuruType.F64
-                ? _builder.BuildFCmp(LLVMRealPredicate.LLVMRealOEQ, actual, expected)
-                : _builder.BuildICmp(LLVMIntPredicate.LLVMIntEQ, actual, expected);
+                ? _builder.BuildFCmp(LLVMRealPredicate.LLVMRealOEQ, actual.Raw, expected.Raw)
+                : _builder.BuildICmp(LLVMIntPredicate.LLVMIntEQ, actual.Raw, expected.Raw);
+
+            var defined = Both(actual.Defined, expected.Defined);
+            var held = !_live || IsTrue(defined) ? equal : _builder.BuildAnd(equal, defined, "held");
 
             // The wire spells an outcome 'pass' or 'fail'.
-            var outcome = _builder.BuildSelect(equal, String("pass"), String("fail"));
+            var outcome = _builder.BuildSelect(held, String("pass"), String("fail"));
 
-            var (format, actualArgument) = Render(actual, type);
-            var (_, expectedArgument) = Render(expected, type);
+            var (actualFormat, actualArgument) = RenderOnWire(actual, type);
+            var (expectedFormat, expectedArgument) = RenderOnWire(expected, type);
 
             WriteFrame(Frame.Assert,
-                ("id", "%d", Int32(assert.Id)),
-                ("outcome", "%s", outcome),
-                ("actual", format, actualArgument),
-                ("expected", format, expectedArgument));
+                ("id", String("%d"), Int32(assert.Id)),
+                ("outcome", String("%s"), outcome),
+                ("actual", actualFormat, actualArgument),
+                ("expected", expectedFormat, expectedArgument));
 
             // TODO: fail-fast. A failing assertion should end the run here rather than fall
             // through — see "Not yet supported" in doc/testing.md — so a loop whose assertion
@@ -773,6 +780,23 @@ public sealed partial class CodeGenerator
         }
 
         /// <summary>
+        /// A value as a frame carries it: <see cref="Render"/>'s text when it is defined, the word
+        /// <see cref="Frame.Undefined"/> when it is not. The format is chosen at runtime rather
+        /// than the argument, since the argument's type is the value's: printf ignores an argument
+        /// its format does not consume, so a format with no conversion drops it.
+        /// </summary>
+        private (LLVMValueRef Format, LLVMValueRef Argument) RenderOnWire(Emitted value, SuruType type)
+        {
+            var (format, argument) = Render(value.Raw, type);
+            if (!_live || IsTrue(value.Defined))
+                return (String(format), argument);
+
+            // A literal word is safe as a format: it holds no '%'.
+            var shown = _builder.BuildSelect(value.Defined, String(format), String(Frame.Undefined));
+            return (shown, argument);
+        }
+
+        /// <summary>
         /// One frame down the test channel.
         /// <para>
         /// The <c>kind</c> is written here because the shim does not know what a kind is, and as
@@ -784,7 +808,12 @@ public sealed partial class CodeGenerator
         /// </para>
         /// </summary>
         public void WriteFrame(
-            string kind, params (string Key, string Format, LLVMValueRef Argument)[] fields)
+            string kind, params (string Key, string Format, LLVMValueRef Argument)[] fields) =>
+            WriteFrame(kind, [.. fields.Select(field => (field.Key, String(field.Format), field.Argument))]);
+
+        /// <summary>A frame whose formats may be chosen at runtime, as an undefined value's is.</summary>
+        private void WriteFrame(
+            string kind, params (string Key, LLVMValueRef Format, LLVMValueRef Argument)[] fields)
         {
             if (_generator._mode != BuildMode.Test)
                 throw new CodegenException($"a '{kind}' frame has no place in a production build");
@@ -794,16 +823,16 @@ public sealed partial class CodeGenerator
 
             _builder.BuildCall2(_generator._frameType, _generator._frameBeginFn, none, "");
 
-            Field(Frame.KindKey, "%s", String(kind));
+            Field(Frame.KindKey, String("%s"), String(kind));
             foreach (var (key, format, argument) in fields)
                 Field(key, format, argument);
 
             _builder.BuildCall2(_generator._frameType, _generator._frameEndFn, none, "");
         }
 
-        private void Field(string key, string format, LLVMValueRef value)
+        private void Field(string key, LLVMValueRef format, LLVMValueRef value)
         {
-            LLVMValueRef[] arguments = [String(key), String(format), value];
+            LLVMValueRef[] arguments = [String(key), format, value];
             _builder.BuildCall2(_generator._fieldType, _generator._fieldFn, arguments, "");
         }
 

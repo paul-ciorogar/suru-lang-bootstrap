@@ -45,6 +45,13 @@ public readonly record struct Frame(string Kind, IReadOnlyList<(string Key, stri
     public const string Overflow = "overflow";
 
     /// <summary>
+    /// A value field's text when the program had no value: a <c>#view</c> or an <c>#assert</c>
+    /// side that is <c>undefined</c>. No rendering of an <c>i64</c>, <c>f64</c> or <c>bool</c> can
+    /// spell it, so it needs no field of its own.
+    /// </summary>
+    public const string Undefined = "undefined";
+
+    /// <summary>
     /// The value of the first field with this key, or <c>null</c> when the frame does not carry
     /// one. A frame whose <c>kind</c> a reader does not recognise is skipped rather than
     /// rejected, so a missing field is an ordinary answer and not an error.

@@ -15,9 +15,13 @@ namespace Suru.Compiler.Testing;
 public static class TestRun
 {
     /// <summary>
-    /// Written back into a directive's line when the run finished without reaching it. Not part
-    /// of the protocol — no frame ever carries it — because it means the absence of a frame:
-    /// the directive was compiled and the program never got there.
+    /// Written back into a directive's line when the run finished without reaching it: the
+    /// absence of a frame, where the directive was compiled and the program never got there.
+    /// <para>
+    /// Spelled like <see cref="Frame.Undefined"/>, a value the program reached and did not have,
+    /// on purpose: in both cases the line has no value to show. An <c>#assert</c> keeps the two
+    /// apart, since one on an undefined value is <c>fail, got undefined</c>.
+    /// </para>
     /// </summary>
     internal const string Undefined = "undefined";
 
