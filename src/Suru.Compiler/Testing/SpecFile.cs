@@ -44,7 +44,11 @@ public sealed record TestSpec(string? Root, string Name, SourcePosition Position
 }
 
 /// <summary>One directive of a saved test: its source line without the <c>#</c>.</summary>
-public abstract record TestSpecLine(SourcePosition Position);
+public abstract record TestSpecLine(SourcePosition Position)
+{
+    /// <summary>The line as the spec spells it, <c>mock qty: 10</c>, which is also how a report quotes it.</summary>
+    public string Text => SpecWriter.LineOf(this);
+}
 
 /// <summary><c>mock qty: 10</c>.</summary>
 public sealed record TestSpecMock(SourcePosition Position, string Name, TestSpecValue Value) : TestSpecLine(Position);

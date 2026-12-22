@@ -11,6 +11,9 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
 
     public string SourcePath => sourcePath;
 
+    /// <summary>The source as written between two offsets of tokens it has produced.</summary>
+    internal string Slice(int start, int end) => source[start..end];
+
     /// <summary>
     /// The next token, with the span of source it was read from: a value written back to a
     /// file must keep the spelling the author chose, which the decoded token does not.

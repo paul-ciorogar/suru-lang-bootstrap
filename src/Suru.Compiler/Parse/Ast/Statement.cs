@@ -193,11 +193,19 @@ public sealed class AssertDirective(
     SourcePosition position,
     int id,
     Expression actual,
+    string actualText,
     Expression expected) : Directive(position)
 {
     /// <inheritdoc cref="ViewDirective.Id"/>
     public int Id { get; } = id;
 
     public Expression Actual { get; } = actual;
+
+    /// <summary>
+    /// <see cref="Actual"/> as it was written. It is the assert's name in a saved test, which
+    /// matches it token by token, so the spelling the tree drops (parentheses, <c>0xff</c>) is kept.
+    /// </summary>
+    public string ActualText { get; } = actualText;
+
     public Expression Expected { get; } = expected;
 }

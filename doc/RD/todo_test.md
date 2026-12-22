@@ -1017,7 +1017,7 @@ defined zeros, so each task before it lands with no change to any run's results.
       `SpecError` without parsing the position back out of a string. Errors use the
       compiler's `path(line,col)` form, and spec-file.md now says so. `SpecFileTests` covers the
       round trip, normalization, and every rejection.
-- [ ] **Matching** *(~3h)* — each function's directive names, mocks and asserts in source order
+- [x] **Matching** *(~3h)* — each function's directive names, mocks and asserts in source order
       with nested `fn` bodies excluded, aligned with a saved test as in
       [spec-file.md](../spec-file.md#matching), on kind and name: longest alignment, a line kept only when every
       longest alignment agrees on it, unmatched mocks `undefined` (a `void` function mock
@@ -1025,6 +1025,20 @@ defined zeros, so each task before it lands with no change to any run's results.
       result names each unmatched directive and why. A pure function over two name lists,
       unit-tested on its own: an insert, a removal, a swap, a rename, and the ambiguous run of
       repeated names.
+      *Done:* `Alignment.Of` is the pure part, over two key lists. It never enumerates the
+      alignments: a pair is in some longest one when the prefix and suffix LCS tables add up
+      around it, and a line is left out by some longest one when they add up around a split of
+      the code. A line is matched only when it is never left out and has one possible partner.
+      Otherwise it is ambiguous if it has a partner at all, and missing if not. `SpecMatch.Of`
+      takes an analyzed function and one `TestSpec`. It aligns the function's own mocks and
+      asserts (`#view` has no saved value), then type-checks each matched pair, so a stale value
+      does not move the anchors. A function mock's type is read from the call its directive covers.
+      An assert is named token by token, as spec-file.md says: spacing does not count, while
+      parentheses and a literal's spelling do. The parser keeps the actual expression as written
+      in `AssertDirective.ActualText` for this, since the tree drops both. The result is `Matched`, `Unmatched` (`Missing`,
+      `Ambiguous` or `WrongType`) and `Ignored` lines, each with a `Describe(test)` sentence. What
+      a run does with an unmatched directive is left to the run. `AlignmentTests` and
+      `SpecMatchTests` cover it.
 - [ ] **Parse `#save`, `#load`, `#spec`** *(~2h)* — each is followed by `<name>` or
       `<function>::<name>`, one shared grammar. A test name is an identifier, as it is in the
       spec file, so it holds no space and no `::`, the selector's separator, and `price::bulk`

@@ -8,6 +8,9 @@ internal sealed class Tokens(Lexer lexer)
 
     internal string SourcePath => lexer.SourcePath;
 
+    /// <summary>The source as written from the first token through the last, both included.</summary>
+    internal string Slice(Token first, Token last) => lexer.Slice(first.Start, last.End);
+
     /// <summary>
     /// The token most recently moved past, or <c>null</c> before the first <see cref="Next"/>:
     /// where the construct just parsed actually ended, which is what holds a test directive to

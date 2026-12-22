@@ -342,7 +342,19 @@ public sealed class Parser
     private Statement ParseAssert(Token hash)
     {
         _ = Expect(TokenKind.LeftParen);
-        var args = ParseArguments();
+        var args = new List<Expression>();
+        var actualText = "";
+        if (_tokens.Current().Kind != TokenKind.RightParen)
+        {
+            var first = _tokens.Current();
+            args.Add(ParseExpression());
+            actualText = _tokens.Slice(first, _tokens.LastConsumed!);
+            while (_tokens.Current().Kind == TokenKind.Comma)
+            {
+                _tokens.Next();
+                args.Add(ParseExpression());
+            }
+        }
 
         var close = _tokens.Current();
         if (close.Kind != TokenKind.RightParen)
@@ -355,7 +367,7 @@ public sealed class Parser
                 _tokens.SourcePath, hash.Line, hash.Column, $"'#assert' expects 2 arguments, got {args.Count}");
 
         _tokens.DiscardRestOfLine();
-        return new AssertDirective(PositionOf(hash), _directives++, args[0], args[1]);
+        return new AssertDirective(PositionOf(hash), _directives++, args[0], actualText, args[1]);
     }
 
     /// <summary>

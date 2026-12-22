@@ -184,6 +184,15 @@ public class DirectiveTests
     }
 
     [Fact]
+    public void AnAssertKeepsItsActualExpressionAsWritten()
+    {
+        // Not in the dump: a saved test names the assert by it, parentheses and spelling included.
+        var assert = ParseSingle<AssertDirective>("#assert((t*rate) = 0xff,  true)");
+
+        Assert.Equal("(t*rate) = 0xff", assert.ActualText);
+    }
+
+    [Fact]
     public void NumbersReportingDirectivesInSourceOrder()
     {
         Assert.Equal(

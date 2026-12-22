@@ -61,7 +61,8 @@ internal static class SpecWriter
         output.Append("}\n");
     }
 
-    private static string LineOf(TestSpecLine line) => line switch
+    /// <summary>A line as the spec spells it, which is also how a report quotes it.</summary>
+    internal static string LineOf(TestSpecLine line) => line switch
     {
         TestSpecMock mock => $"mock {mock.Name}: {mock.Value.Text}",
         TestSpecMockCall { Kind: MockKind.Value } call => $"mock {call.Name}(): {call.Value!.Text}",

@@ -9,8 +9,9 @@ You will still read this file, even though you never write it by hand: it is com
 the source and shows up in review. That is why its layout is pinned down exactly, so a change
 to one saved value is a change to one line.
 
-> **Status.** `SpecFile` reads and writes this format (D.3), but no run calls it yet, so no
-> `.spec` is read or saved. Matching and `#save`/`#load`/`#spec` are still to come.
+> **Status.** `SpecFile` reads and writes this format and `SpecMatch` places a test on the code
+> (D.3), but no run calls either yet, so no `.spec` is read or saved. `#save`/`#load`/`#spec` are
+> still to come.
 
 ## An example
 
@@ -167,7 +168,9 @@ order, the way a diff aligns two files. A line matches a directive of the same k
 name, and the alignment keeps as many lines as possible without crossing. How a function mock is
 resolved is not part of its name: `mock tax(): 3` and `mock tax() pass` both match
 `#mock tax()`. An assert's actual expression is compared token by token, so `t*rate` matches
-`t * rate`. Different names anchor the alignment, asserts included, which is what keeps
+`t * rate`, but `(t * rate)` and `0xff` are names of their own, since every token counts. A
+strict name costs little: an assert it no longer places only loses its value until the next
+save, which writes the block anew, and a `#load` writes the saved line back over the source. Different names anchor the alignment, asserts included, which is what keeps
 repeated names apart:
 
 ```
@@ -193,7 +196,7 @@ What the run does with each outcome:
 | a mock with no matched line | its value is **`undefined`**, as for an unmocked parameter. A function mock yields `undefined` if non-`void`, and is `skip` if `void`, never `pass` |
 | an assert with no matched line | it fails: `fail, no saved expected value` |
 | a line that matches nothing | ignored and reported, and kept until that test is saved again |
-| a line that no longer type-checks (`mock f(): 3` on a now-`void` `f`, `mock f() skip` on a now non-`void` one) | treated as unmatched |
+| a line whose names match but whose value no longer type-checks (`mock f(): 3` on a now-`void` `f`, `mock f() skip` on a now non-`void` one) | treated as unmatched |
 
 `undefined` is never silent. A test that reads the missing value stops at an `if` or `while`
 or writes `fail, got undefined` at an assert. A test that never reads it is genuinely
