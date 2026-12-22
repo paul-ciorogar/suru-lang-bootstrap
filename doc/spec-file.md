@@ -9,8 +9,8 @@ You will still read this file, even though you never write it by hand: it is com
 the source and shows up in review. That is why its layout is pinned down exactly, so a change
 to one saved value is a change to one line.
 
-> **Status.** Designed, not built. No part of the compiler reads or writes a `.spec` yet. This
-> page is what `SpecFile` (D.3) is written from.
+> **Status.** `SpecFile` reads and writes this format (D.3), but no run calls it yet, so no
+> `.spec` is read or saved. Matching and `#save`/`#load`/`#spec` are still to come.
 
 ## An example
 
@@ -224,8 +224,8 @@ by matching, above. A file is malformed, and nothing runs, when:
 - a value is not constant data (`mock x: y + 1`). That is a different thing from a literal of the
   wrong type, which is matching's business.
 
-A malformed file is reported at its position, as `price.spec:12:5: ...`, from the same lexer
-positions source diagnostics use.
+A malformed file is reported at its position, as `price.spec(12,5): ...`, in the same form and
+from the same lexer positions as source diagnostics.
 
 A `fn` block for a function that no longer exists, and a `spec root::test` block for a function
 or test that no longer exists, are not errors. A run ignores them and reports them, so they do
@@ -252,7 +252,8 @@ The writer's output is fixed, byte for byte, so a spec diffs cleanly:
   source order.
 - **Spacing is the source's canonical spacing**: `mock qty: 10`, `mock tax() pass`,
   `assert(t * rate, 100)`. Values and an assert's actual expression are written as their source
-  text, trimmed.
+  text, trimmed. An expression a hand edit broke across lines, or commented inside, is joined
+  onto one line, each such gap becoming a single space.
 
 ## Writing
 

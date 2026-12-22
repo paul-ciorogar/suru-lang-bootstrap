@@ -70,8 +70,31 @@ public class LexerTests
     [Fact]
     public void ATrailingDotIsNotPartOfANumber()
     {
-        // "1." lexes as IntLiteral(1) followed by an unexpected '.'.
-        Assert.Throws<LexException>(() => Source.Parse("1."));
+        // "1." lexes as IntLiteral(1) followed by a Dot, which no expression accepts.
+        var exception = Assert.Throws<ParseException>(() => Source.Parse("1."));
+        Assert.Equal("test.suru(1,2): unexpected token Dot", exception.Message);
+    }
+
+    [Fact]
+    public void LexesTheSeparatorsOfANestedFunctionAndATest()
+    {
+        // What the spec file and the test selector name a function's test by: outer.helper::bulk.
+        var dump = TokenPrinter.Print("outer.helper::bulk a: b", Source.Path);
+
+        Assert.Equal(
+            """
+            (1,1)     Identifier outer
+            (1,6)     Dot
+            (1,7)     Identifier helper
+            (1,13)    ColonColon
+            (1,15)    Identifier bulk
+            (1,20)    Identifier a
+            (1,21)    Colon
+            (1,23)    Identifier b
+            (1,24)    Eof
+
+            """,
+            dump);
     }
 
     [Theory]

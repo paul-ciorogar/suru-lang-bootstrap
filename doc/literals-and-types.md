@@ -107,7 +107,7 @@ error: hello.suru(2,11): integer literal is out of range for 'i64'
 ## Floats
 
 A float literal is digits, a `.`, then **at least one more digit**. The trailing-dot form
-`1.` is not a float — the lexer reads `1` and then rejects the `.`:
+`1.` is not a float — the lexer reads `1` and then a separate `.`, which no expression accepts:
 
 ```suru
 fn main() void {
@@ -116,7 +116,7 @@ fn main() void {
 ```
 
 ```
-error: hello.suru(2,12): unexpected character '.'
+error: hello.suru(2,12): expected RightParen, got Dot
 ```
 
 Write `1.0` instead. There is no exponent form (`1e9`) and no leading-dot form (`.5`);

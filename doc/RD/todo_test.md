@@ -1001,11 +1001,22 @@ defined zeros, so each task before it lands with no change to any run's results.
       not constant data), a literal is stored as written (`0xff` stays `0xff`), names are sorted
       ordinally, and a save replaces only the blocks it saves. *Revised* from a JSON format, so
       that `pass` is syntax rather than a reserved string (Change 1).
-- [ ] **`SpecFile` read and write** *(~4h)* — `src/Suru.Compiler/Testing/`, the Suru lexer and a
+- [x] **`SpecFile` read and write** *(~4h)* — `src/Suru.Compiler/Testing/`, the Suru lexer and a
       recursive-descent reader for the spec grammar, values parsed by the expression parser,
       `Result<SpecFile, SpecError>` on read with the error's position. *Naming:* `Spec` is already the CLI's command-line
       reader, so this is `SpecFile` and `TestSpec*`, never a bare `Spec`. Unit tests round-trip a
       file byte for byte.
+      *Done:* `SpecFile` holds `TestSpecFunction` → `TestSpec` (with `Root` set for a callee
+      block) → `TestSpecMock` / `TestSpecMockCall` / `TestSpecAssert` lines. Each value is a
+      `TestSpecValue` that keeps its text as written beside its parsed expression. `SpecReader`
+      reads in test mode, so a `#` line is an error rather than a dropped comment, and
+      `SpecWriter` writes the layout. Three supporting changes were needed. The lexer gained
+      `Dot` and `ColonColon`, which the `#save` grammar will reuse. A `Token` carries its source
+      offsets, so a value's text is a slice of the file. `LexException`/`ParseException` carry
+      their position apart from their message, so an error inside a value becomes a
+      `SpecError` without parsing the position back out of a string. Errors use the
+      compiler's `path(line,col)` form, and spec-file.md now says so. `SpecFileTests` covers the
+      round trip, normalization, and every rejection.
 - [ ] **Matching** *(~3h)* — each function's directive names, mocks and asserts in source order
       with nested `fn` bodies excluded, aligned with a saved test as in
       [spec-file.md](../spec-file.md#matching), on kind and name: longest alignment, a line kept only when every

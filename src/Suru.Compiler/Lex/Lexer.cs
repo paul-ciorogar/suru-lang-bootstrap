@@ -11,10 +11,22 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
 
     public string SourcePath => sourcePath;
 
+    /// <summary>
+    /// The next token, with the span of source it was read from: a value written back to a
+    /// file must keep the spelling the author chose, which the decoded token does not.
+    /// </summary>
     internal Token NextToken()
     {
+        var token = Scan(out int start);
+        return token with { Start = start, End = _pos };
+    }
+
+    private Token Scan(out int start)
+    {
+        start = _pos;
         while (_pos < source.Length)
         {
+            start = _pos;
             char c = source[_pos];
 
             if (char.IsWhiteSpace(c))
@@ -52,7 +64,8 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
                 case '}': Advance(); return new Token(TokenKind.RightBrace, startLine, startCol);
                 case ',': Advance(); return new Token(TokenKind.Comma, startLine, startCol);
                 case '#': Advance(); return new Token(TokenKind.Hash, startLine, startCol);
-                case ':': Advance(); return new Token(TokenKind.Colon, startLine, startCol);
+                case ':': return ReadColon(startLine, startCol);
+                case '.': Advance(); return new Token(TokenKind.Dot, startLine, startCol);
                 case '+': Advance(); return new Token(TokenKind.Plus, startLine, startCol);
                 case '-': Advance(); return new Token(TokenKind.Minus, startLine, startCol);
                 case '*': Advance(); return new Token(TokenKind.Star, startLine, startCol);
@@ -62,7 +75,7 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
                 case '<': return ReadLess(startLine, startCol);
                 case '>': return ReadGreater(startLine, startCol);
                 default:
-                    throw new LexException($"{sourcePath}({_line},{_column}): unexpected character '{c}'");
+                    throw new LexException(sourcePath, _line, _column, $"unexpected character '{c}'");
             }
         }
 
@@ -96,6 +109,19 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
             _ => TokenKind.Identifier,
         };
         return new Token(kind, text, startLine, startCol);
+    }
+
+    /// <summary>
+    /// '::' separates a function from a test in a selector, never two colons of the source,
+    /// since no Suru construct puts a ':' right after another.
+    /// </summary>
+    private Token ReadColon(int startLine, int startCol)
+    {
+        Advance();
+        if (Peek() != ':')
+            return new Token(TokenKind.Colon, startLine, startCol);
+        Advance();
+        return new Token(TokenKind.ColonColon, startLine, startCol);
     }
 
     /// <summary>'&lt;' opens three operators: '&lt;', '&lt;=' and the not-equal '&lt;&gt;'.</summary>
@@ -147,12 +173,12 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
         // in a decimal literal, which says nothing about the real mistake.
         if (Peek() == '0' && PrefixBase(char.ToLowerInvariant(Peek(1))) is not null)
             throw new LexException(
-                $"{sourcePath}({_line},{_column + 1}): base prefix '{Peek(1)}' must be lowercase");
+                sourcePath, _line, _column + 1, $"base prefix '{Peek(1)}' must be lowercase");
 
         ScanDigits(10, DecimalName, digits);
 
         // A '.' is part of the literal only when a digit follows it: the trailing-dot form
-        // '1.' stays an integer followed by an unexpected character.
+        // '1.' stays an integer followed by a Dot.
         if (Peek() == '.' && DigitValue(Peek(1), 10) >= 0)
         {
             digits.Append('.');
@@ -202,7 +228,7 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
             if (Peek() == '_')
             {
                 if (count == 0 || DigitValue(Peek(1), radix) < 0)
-                    throw new LexException($"{sourcePath}({_line},{_column}): '_' must separate digits");
+                    throw new LexException(sourcePath, _line, _column, "'_' must separate digits");
                 Advance();
                 continue;
             }
@@ -218,9 +244,9 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
         if (count > 0)
             return;
 
-        throw new LexException(char.IsLetterOrDigit(Peek())
-            ? $"{sourcePath}({_line},{_column}): invalid digit '{Peek()}' in {name} literal"
-            : $"{sourcePath}({_line},{_column}): {name} literal has no digits");
+        throw new LexException(sourcePath, _line, _column, char.IsLetterOrDigit(Peek())
+            ? $"invalid digit '{Peek()}' in {name} literal"
+            : $"{name} literal has no digits");
     }
 
     /// <summary>
@@ -232,7 +258,7 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
     {
         char c = Peek();
         if (char.IsLetterOrDigit(c) || c == '_')
-            throw new LexException($"{sourcePath}({_line},{_column}): invalid digit '{c}' in {name} literal");
+            throw new LexException(sourcePath, _line, _column, $"invalid digit '{c}' in {name} literal");
     }
 
     /// <summary>
@@ -258,7 +284,7 @@ public sealed class Lexer(string source, string sourcePath, BuildMode mode = Bui
             // Too big to decode is still too big: same diagnostic.
         }
 
-        throw new LexException($"{sourcePath}({line},{column}): integer literal is out of range for 'i64'");
+        throw new LexException(sourcePath, line, column, "integer literal is out of range for 'i64'");
     }
 
     /// <summary>The magnitude of <see cref="long.MinValue"/>, the largest a literal may reach.</summary>

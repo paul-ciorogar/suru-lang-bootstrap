@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `SpecFile` reads and writes the spec file (Phase D.3)
+- **`SpecFile.Read(text, path)`** reads a `price.spec` into `Result<SpecFile, SpecError>`: `TestSpecFunction` blocks holding `TestSpec` blocks (with a `Root` for a callee's `spec price::bulk`) holding `TestSpecMock`, `TestSpecMockCall` and `TestSpecAssert` lines. `SpecReader` uses the Suru lexer in test mode and its own recursive descent, and parses values with the Suru expression parser. Each value keeps both its text as written (`0xff` stays `0xff`) and its parsed expression. A file that is not a spec is a `SpecError` at its position, in the usual `price.spec(12,5): ...` form. That covers a grammar error, a misspelt word, a second `fn` or `spec` block, a value that is not a literal, and an error inside a value. Nothing calls it yet
+- **`SpecFile.Write()`** writes the fixed layout from `doc/spec-file.md`: `fn` blocks sorted ordinally, a function's own tests before its callee blocks, a two-space indent, a blank line between blocks, `spec bulk {}` for an empty test, and no block for a function with no tests. A canonical file round-trips byte for byte. Any other layout, comments included, comes back canonical, and an expression broken across lines is joined onto one line
+- **The lexer has `Dot` and `ColonColon` tokens**, for `outer.helper` and `price::bulk`. `1.` is now a parse error (`unexpected token Dot`, or `expected RightParen, got Dot` inside a call) rather than a lex error, and `doc/literals-and-types.md` says so
+- **A `Token` carries its `Start`/`End` offsets**, and `LexException`/`ParseException` carry their `Position` and `Reason` beside the unchanged message
+- **`Parser.ParseExpression(Tokens)`** parses one expression from a cursor another reader owns
+- **`doc/spec-file.md`** uses the compiler's `path(line,col)` error form, and `doc/RD/todo_test.md` ticks the item
+
 ### Changed — the spec file is written in directive syntax (Phase D.3, spec)
 - **`doc/spec-file.md`** drops JSON. A spec is `fn price { spec bulk { ... } }`, with a callee's block spelled `spec price::bulk`, the same as `#save price::bulk`. Each line is its directive's source line without the `#` (`mock qty: 10`, `mock tax() pass`, `assert(total, 50)`), so `pass` and `skip` are syntax and can no longer be confused with a value. Values are Suru syntax kept as written, which leaves room for object literals and partial mocks. Mocks and asserts form one list, matched on kind, name and order, with an assert's actual expression compared token by token. A test name is now an identifier. The page records why JSON was dropped
 - **`doc/RD/todo_test.md`** revises Changes 1, 2, 3 and 8, the model diagram, and the D.3 items to match: `SpecFile` reads the file with the Suru lexer and its own grammar (~4h, was ~3h)

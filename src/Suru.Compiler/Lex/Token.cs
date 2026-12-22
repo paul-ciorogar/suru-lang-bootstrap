@@ -21,6 +21,12 @@ public record Token
     /// <summary>The decoded value of a <see cref="TokenKind.FloatLiteral"/>.</summary>
     public double FloatValue { get; }
 
+    /// <summary>Offset of the token's first character in the source.</summary>
+    public int Start { get; init; }
+
+    /// <summary>Offset one past the token's last character, so the lexeme is <c>source[Start..End]</c>.</summary>
+    public int End { get; init; }
+
     public Token(TokenKind kind, string text, int line, int column)
     {
         Kind = kind;

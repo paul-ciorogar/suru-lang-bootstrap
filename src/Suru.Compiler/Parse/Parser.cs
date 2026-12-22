@@ -10,16 +10,22 @@ public sealed class Parser
     /// <summary>Numbers the directives that report a value at runtime, in source order.</summary>
     private int _directives;
 
-    private Parser(Lexer lexer)
+    private Parser(Tokens tokens)
     {
-        _tokens = new Tokens(lexer);
+        _tokens = tokens;
     }
 
     public static Module Parse(Lexer lexer)
     {
-        var parser = new Parser(lexer);
+        var parser = new Parser(new Tokens(lexer));
         return parser._Parse();
     }
+
+    /// <summary>
+    /// One expression read from a cursor another reader owns, which is left on the token after
+    /// it. This is how the spec file's values are Suru syntax without a second expression grammar.
+    /// </summary>
+    internal static Expression ParseExpression(Tokens tokens) => new Parser(tokens).ParseExpression();
 
     private Module _Parse()
     {
@@ -235,8 +241,8 @@ public sealed class Parser
             "view" => ParseView(hash),
             "assert" => ParseAssert(hash),
             _ => throw new ParseException(
-                $"{_tokens.SourcePath}({name.Line},{name.Column}): unknown directive " +
-                $"'#{name.Text}'; expected '#mock', '#view' or '#assert'"),
+                _tokens.SourcePath, name.Line, name.Column,
+                $"unknown directive '#{name.Text}'; expected '#mock', '#view' or '#assert'"),
         };
     }
 
@@ -275,8 +281,7 @@ public sealed class Parser
         var argument = _tokens.Current();
         if (argument.Kind != TokenKind.RightParen)
             throw new ParseException(
-                $"{_tokens.SourcePath}({argument.Line},{argument.Column}): " +
-                "a function mock takes no arguments yet");
+                _tokens.SourcePath, argument.Line, argument.Column, "a function mock takes no arguments yet");
         RequireOneLine(hash, Expect(TokenKind.RightParen));
 
         var next = _tokens.Current();
@@ -289,8 +294,7 @@ public sealed class Parser
             { Kind: TokenKind.Identifier, Text: "pass" } when next.Line == hash.Line =>
                 (MockKind.Pass, SkipToken()),
             _ => throw new ParseException(
-                $"{_tokens.SourcePath}({next.Line},{next.Column}): " +
-                $"expected ':', 'skip' or 'pass' after '#mock {name.Text}()'"),
+                _tokens.SourcePath, next.Line, next.Column, $"expected ':', 'skip' or 'pass' after '#mock {name.Text}()'"),
         };
 
         RequireOneLine(hash, _tokens.LastConsumed!);
@@ -322,7 +326,7 @@ public sealed class Parser
         var colon = _tokens.Current();
         if (colon.Kind != TokenKind.Colon || colon.Line != hash.Line)
             throw new ParseException(
-                $"{_tokens.SourcePath}({colon.Line},{colon.Column}): expected {TokenKind.Colon}, got {colon.Kind}");
+                _tokens.SourcePath, colon.Line, colon.Column, $"expected {TokenKind.Colon}, got {colon.Kind}");
 
         _tokens.DiscardRestOfLine();
         return new ViewDirective(PositionOf(hash), _directives++, subject);
@@ -343,13 +347,12 @@ public sealed class Parser
         var close = _tokens.Current();
         if (close.Kind != TokenKind.RightParen)
             throw new ParseException(
-                $"{_tokens.SourcePath}({close.Line},{close.Column}): expected {TokenKind.RightParen}, got {close.Kind}");
+                _tokens.SourcePath, close.Line, close.Column, $"expected {TokenKind.RightParen}, got {close.Kind}");
         RequireOneLine(hash, close);
 
         if (args.Count != 2)
             throw new ParseException(
-                $"{_tokens.SourcePath}({hash.Line},{hash.Column}): " +
-                $"'#assert' expects 2 arguments, got {args.Count}");
+                _tokens.SourcePath, hash.Line, hash.Column, $"'#assert' expects 2 arguments, got {args.Count}");
 
         _tokens.DiscardRestOfLine();
         return new AssertDirective(PositionOf(hash), _directives++, args[0], args[1]);
@@ -363,8 +366,7 @@ public sealed class Parser
         var next = _tokens.Current();
         if (next.Kind != TokenKind.Eof && next.Line == hash.Line)
             throw new ParseException(
-                $"{_tokens.SourcePath}({next.Line},{next.Column}): " +
-                "a directive ends at the end of its line");
+                _tokens.SourcePath, next.Line, next.Column, "a directive ends at the end of its line");
     }
 
     /// <summary>
@@ -386,8 +388,7 @@ public sealed class Parser
         // # that continues on this line also"
         if (last.Line != hash.Line)
             throw new ParseException(
-                $"{_tokens.SourcePath}({last.Line},{last.Column}): " +
-                $"a directive must be written on one line; '#' is on line {hash.Line}");
+                _tokens.SourcePath, last.Line, last.Column, $"a directive must be written on one line; '#' is on line {hash.Line}");
     }
 
     /// <summary>
@@ -453,7 +454,7 @@ public sealed class Parser
 
         if (magnitude > long.MaxValue)
             throw new ParseException(
-                $"{_tokens.SourcePath}({token.Line},{token.Column}): integer literal is out of range for 'i64'");
+                _tokens.SourcePath, token.Line, token.Column, "integer literal is out of range for 'i64'");
 
         return new IntLiteral(position, (long)magnitude);
     }
@@ -524,7 +525,7 @@ public sealed class Parser
         {
             TokenKind.True  => new BoolLiteral(position, true),
             TokenKind.False => new BoolLiteral(position, false),
-            _ => throw new ParseException($"{_tokens.SourcePath}({token.Line},{token.Column}): unexpected token {token.Kind}"),
+            _ => throw new ParseException(_tokens.SourcePath, token.Line, token.Column, $"unexpected token {token.Kind}"),
         };
     }
 
@@ -539,6 +540,6 @@ public sealed class Parser
             return token;
         }
         // TODO: record the error and recover, so one run reports more than the first.
-        throw new ParseException($"{_tokens.SourcePath}({token.Line},{token.Column}): expected {kind}, got {token.Kind}");
+        throw new ParseException(_tokens.SourcePath, token.Line, token.Column, $"expected {kind}, got {token.Kind}");
     }
 }
