@@ -73,13 +73,16 @@ fn helper() i64 {
   return r
 }
 
+// Named as its block of 'sideEffects''s test, which passes it through: a run changes neither line.
 fn noisy(n i64) i64 {
+  #spec sideEffects::bulk
   #view n:
   return n * 2
 }
 
 // The arguments of a mocked call still run, directives and all.
 fn sideEffects() i64 {
+  #spec bulk
   #mock noisy() pass
   #mock inc(): 0
   let r i64: inc(noisy(4))

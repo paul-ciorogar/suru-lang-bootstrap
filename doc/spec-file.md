@@ -10,8 +10,8 @@ the source and shows up in review. That is why its layout is pinned down exactly
 to one saved value is a change to one line.
 
 > **Status.** `SpecFile` reads and writes this format and `SpecMatch` places a test on the code
-> (D.3), but no run calls either yet, so no `.spec` is read or saved. `#save`/`#load`/`#spec` are
-> still to come.
+> (D.3), but no run calls either yet, so no `.spec` is read or saved. `#save`/`#load`/`#spec`
+> parse and are checked, but no run saves or loads yet.
 
 ## An example
 

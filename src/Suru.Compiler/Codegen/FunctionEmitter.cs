@@ -219,6 +219,9 @@ public sealed partial class CodeGenerator
                 case AssertDirective assert:
                     EmitAssert(assert);
                     break;
+                case TestRefDirective:
+                    // It names which saved test is in the source; nothing a run computes depends on it.
+                    break;
                 default:
                     throw new CodegenException($"cannot emit statement '{statement.GetType().Name}'");
             }

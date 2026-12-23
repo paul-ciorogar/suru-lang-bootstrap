@@ -100,7 +100,55 @@ public sealed class SemanticAnalyzer
         foreach (var declaration in _module.Statements.OfType<FunctionDeclaration>())
             AnalyzeFunction(declaration);
 
+        AnalyzeTestRefRoots();
+
         return _errors;
+    }
+
+    /// <summary>
+    /// A <c>#save</c>, <c>#load</c> or <c>#spec</c> names the test the whole function's directives
+    /// belong to. Anywhere but the first line it would read as conditional, or as a second test.
+    /// </summary>
+    private void AnalyzeTestRefPlacement(TestRefDirective testRef)
+    {
+        var first = _function!.Body.Statements[0];
+        if (ReferenceEquals(first, testRef))
+            return;
+
+        Error(testRef.Position, first is TestRefDirective
+            ? "a function holds at most one '#save', '#load' or '#spec'"
+            : $"'#{testRef.Keyword}' must be the first line of the function's body");
+    }
+
+    /// <summary>
+    /// A callee's <c>#save price::bulk</c> writes its block of <c>price</c>'s test, which only means
+    /// something if the callee runs live in that test. Runs after every body, since whether it does
+    /// is decided by the <c>pass</c> mocks of other functions.
+    /// </summary>
+    private void AnalyzeTestRefRoots()
+    {
+        // The live set follows each call's Target and Mock, which are whole only in a clean file;
+        // a broken call would otherwise surface again as a callee that is not passed through.
+        var clean = _errors.Count == 0;
+        var functions = FunctionBody.Functions(_module).ToList();
+
+        foreach (var (name, holder) in functions)
+        {
+            if (holder.Body.Statements.FirstOrDefault() is not TestRefDirective { Root: { } root } testRef)
+                continue;
+
+            var quoted = $"'#{testRef.Keyword} {testRef.Ref}'";
+            var roots = functions.Where(candidate => candidate.Name == root).ToList();
+            if (roots.Count == 0)
+                Error(testRef.RootPosition!.Value, $"{quoted}: no function '{root}' in {_module.SourcePath}");
+            else if (roots.Count > 1)
+                Error(testRef.RootPosition!.Value, $"{quoted}: '{root}' names more than one function");
+            else if (ReferenceEquals(roots[0].Declaration, holder))
+                Error(testRef.RootPosition!.Value, $"{quoted} is in '{root}' itself; write '#{testRef.Keyword} {testRef.Test}'");
+            else if (clean && !TestEntry.LiveSet(roots[0].Declaration).Contains(holder))
+                Error(testRef.Position,
+                    $"{quoted}: '{name}' is not passed through from '{root}', so its directives never run in {root}'s tests");
+        }
     }
 
     /// <summary>
@@ -174,6 +222,9 @@ public sealed class SemanticAnalyzer
                 break;
             case AssertDirective assert:
                 AnalyzeAssert(assert);
+                break;
+            case TestRefDirective testRef:
+                AnalyzeTestRefPlacement(testRef);
                 break;
             default:
                 Error(statement.Position, $"unsupported statement '{statement.GetType().Name}'");

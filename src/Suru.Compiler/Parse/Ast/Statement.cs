@@ -169,6 +169,49 @@ public sealed class MockCallDirective(
     public Expression? Value { get; } = value;
 }
 
+/// <summary>Which of the three directives naming a saved test a <see cref="TestRefDirective"/> is.</summary>
+public enum TestRefKind
+{
+    /// <summary><c>#save</c>: a run that succeeds writes the working copy to the spec as this test.</summary>
+    Save,
+
+    /// <summary><c>#load</c>: before the build, this test's saved values are written into the source.</summary>
+    Load,
+
+    /// <summary><c>#spec</c>: records which saved test the working copy came from; a run computes nothing from it.</summary>
+    Spec,
+}
+
+/// <summary>
+/// <c>#save</c>, <c>#load</c> or <c>#spec</c>, followed by a test: <c>bulk</c>, or
+/// <c>price::bulk</c> in a function that runs live in <c>price</c>'s test. It names what the whole
+/// function's directives are saved as, so it is only ever the first line of a body.
+/// </summary>
+/// <param name="root">
+/// <c>null</c> for a test of this function; otherwise the function under test of the test this
+/// one runs live in, as a qualified name such as <c>outer.helper</c>.
+/// </param>
+public sealed class TestRefDirective(
+    SourcePosition position,
+    TestRefKind kind,
+    string? root,
+    SourcePosition? rootPosition,
+    string test,
+    SourcePosition testPosition) : Directive(position)
+{
+    public TestRefKind Kind { get; } = kind;
+    public string? Root { get; } = root;
+    public SourcePosition? RootPosition { get; } = rootPosition;
+    public string Test { get; } = test;
+    public SourcePosition TestPosition { get; } = testPosition;
+
+    /// <summary>The directive's word as written: <c>save</c>, <c>load</c> or <c>spec</c>.</summary>
+    public string Keyword => Kind.ToString().ToLowerInvariant();
+
+    /// <summary>The test as written: <c>bulk</c>, or <c>price::bulk</c>, the same key the spec file uses.</summary>
+    public string Ref => Root is null ? Test : $"{Root}::{Test}";
+}
+
 /// <summary>
 /// <c>#view &lt;subject&gt;:</c>: reports the subject's value into its own source line, after
 /// the colon.

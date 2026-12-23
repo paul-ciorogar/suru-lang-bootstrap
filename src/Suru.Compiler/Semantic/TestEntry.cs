@@ -103,7 +103,7 @@ public static class TestEntry
     /// mock covers a call in its own function only, so each live function's own calls are all
     /// that decide which functions it makes live.
     /// </summary>
-    private static HashSet<FunctionDeclaration> LiveSet(FunctionDeclaration underTest)
+    internal static HashSet<FunctionDeclaration> LiveSet(FunctionDeclaration underTest)
     {
         var live = new HashSet<FunctionDeclaration>(ReferenceEqualityComparer.Instance) { underTest };
         var pending = new Queue<FunctionDeclaration>([underTest]);

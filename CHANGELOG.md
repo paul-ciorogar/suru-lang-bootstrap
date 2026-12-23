@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `#save`, `#load` and `#spec` parse (Phase D.3)
+- **`#save <test>`, `#load <test>` and `#spec <test>`** parse into a `TestRefDirective`. A callee writes `#save price::bulk` (or `outer.helper::bulk`) for its block of another function's test. A test name is one identifier, and the directive ends at the end of its line, like `#mock`. A production build drops the line, as it drops every directive
+- **The directive must be the first line of the function's own body.** Anywhere else, including inside a `{}` block or an `if` arm, is `'#save' must be the first line of the function's body`. A second one is `a function holds at most one '#save', '#load' or '#spec'`
+- **A callee's root is checked**: it must name exactly one function, and not the holder itself (`write '#save bulk'`). The holder must also run live in the root's tests: `'#save price::bulk': 'tax' is not passed through from 'price', so its directives never run in price's tests`. That last check follows the `pass` mocks, so it runs only on a file that is otherwise clean
+- **None of the three does anything yet.** A run emits nothing for them and leaves their lines as written. Saving and loading are later D.3 items
+- **A selector's test name must be an identifier**: `suru test main.suru::price::bulk::v2` is now `'bulk::v2' is not a test name; a test name is an identifier like 'bulk'`
+- **The `mock-function` fixture** carries a `#spec bulk` in `sideEffects` and a `#spec sideEffects::bulk` in the `noisy` it passes through, and a run checks that both lines come back unchanged. `doc/RD/todo_test.md` ticks the item
+
 ### Added — matching a saved test to the code (Phase D.3)
 - **`Alignment.Of(saved, code)`** aligns two key lists the way a diff does, and places each item as `Matched`, `Ambiguous` or `Missing`. An item is matched only when every longest alignment pairs it with the same item, so a run of repeated names with a new one in it places none of them. It works from prefix and suffix LCS tables and never enumerates alignments
 - **`SpecMatch.Of(function, test)`** aligns an analyzed function's own mocks and asserts, in source order with nested functions excluded, with one saved test's lines on kind and name. It then type-checks each matched value against its directive: a variable mock against the variable, a function mock against the call it covers (`pass` always fits, `skip` only a `void` call), and an assert against its actual expression. It returns the matched lines, the unmatched directives and the ignored lines, each with its reason and a `Describe(test)` sentence. Nothing calls it yet

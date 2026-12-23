@@ -313,13 +313,60 @@ public class DirectiveTests
             Ast("#assert(1, 1) <- this is not Suru at all"));
     }
 
+    [Fact]
+    public void ProductionIgnoresTheDirectivesNamingATest()
+    {
+        Assert.Equal(
+            "Module test.suru\n",
+            AstPrinter.Print(Source.Parse("#save bulk\n#load price::bulk\n#spec outer.helper::bulk")));
+    }
+
+    [Fact]
+    public void ParsesTheDirectivesNamingATest()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              TestRefDirective (1,1) save bulk
+              TestRefDirective (2,1) load price::bulk
+              TestRefDirective (3,1) spec outer.helper::bulk
+
+            """,
+            Ast("#save bulk\n#load price::bulk\n#spec outer.helper::bulk"));
+    }
+
+    [Fact]
+    public void PointsATestRefAtItsRootAndItsTest()
+    {
+        // Not in the dump: where a diagnostic about the root, or later the test, points.
+        var testRef = ParseSingle<TestRefDirective>("#save outer.helper::bulk");
+
+        Assert.Equal(new SourcePosition(1, 7), testRef.RootPosition);
+        Assert.Equal(new SourcePosition(1, 21), testRef.TestPosition);
+    }
+
+    [Fact]
+    public void SaveLoadAndSpecAreNotKeywords()
+    {
+        Assert.Equal(
+            """
+            Module test.suru
+              LetStatement (1,1) save i64
+                IntLiteral (1,15) 1
+              LetStatement (2,1) spec i64
+                IdentifierExpression (2,15) save
+
+            """,
+            Ast("let save i64: 1\nlet spec i64: save"));
+    }
+
     // Parse diagnostics.
 
     [Fact]
     public void RejectsAnUnknownDirective()
     {
         Assert.Equal(
-            $"{Source.Path}(1,2): unknown directive '#show'; expected '#mock', '#view' or '#assert'",
+            $"{Source.Path}(1,2): unknown directive '#show'; expected '#mock', '#view', '#assert', '#save', '#load' or '#spec'",
             ParseError("#show 1"));
     }
 
@@ -414,6 +461,56 @@ public class DirectiveTests
         Assert.Equal(
             $"{Source.Path}(2,3): a directive must be written on one line; '#' is on line 1",
             ParseError("#mock f(): 1\n+ 1"));
+    }
+
+    [Fact]
+    public void RejectsATestRefWithNoTest()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,6): expected Identifier, got Eof",
+            ParseError("#save"));
+    }
+
+    [Fact]
+    public void RejectsATestRefWithNoTestAfterItsRoot()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,14): expected Identifier, got Eof",
+            ParseError("#save price::"));
+    }
+
+    [Fact]
+    public void RejectsATestNameHoldingASeparator()
+    {
+        // A test name is one identifier, so the second '::' is past the end of the directive.
+        Assert.Equal(
+            $"{Source.Path}(1,18): a directive ends at the end of its line",
+            ParseError("#save price::bulk::v2"));
+    }
+
+    [Fact]
+    public void RejectsATestRefWhoseRootIsNotQualifiedByATest()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,19): expected ColonColon, got Eof",
+            ParseError("#spec outer.helper"));
+    }
+
+    [Fact]
+    public void ATestRefEndsAtItsLine()
+    {
+        // '#load price' is whole on its own line, so the next line is a statement of its own.
+        Assert.Equal(
+            $"{Source.Path}(2,1): unexpected token ColonColon",
+            ParseError("#load price\n::bulk"));
+    }
+
+    [Fact]
+    public void RejectsAKeywordAsATestName()
+    {
+        Assert.Equal(
+            $"{Source.Path}(1,7): expected Identifier, got If",
+            ParseError("#save if"));
     }
 
     // Semantic diagnostics.

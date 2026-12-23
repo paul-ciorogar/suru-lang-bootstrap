@@ -1039,7 +1039,7 @@ defined zeros, so each task before it lands with no change to any run's results.
       `Ambiguous` or `WrongType`) and `Ignored` lines, each with a `Describe(test)` sentence. What
       a run does with an unmatched directive is left to the run. `AlignmentTests` and
       `SpecMatchTests` cover it.
-- [ ] **Parse `#save`, `#load`, `#spec`** *(~2h)* — each is followed by `<name>` or
+- [x] **Parse `#save`, `#load`, `#spec`** *(~2h)* — each is followed by `<name>` or
       `<function>::<name>`, one shared grammar. A test name is an identifier, as it is in the
       spec file, so it holds no space and no `::`, the selector's separator, and `price::bulk`
       reads the same in a directive, in the spec and on the command line. `TestSelector` still lets `<test>` hold `::` (D.1);
@@ -1049,6 +1049,16 @@ defined zeros, so each task before it lands with no change to any run's results.
       `'#save price::bulk': 'tax' is not passed through from 'price', so its directives never run in price's tests`.
       `#spec` is otherwise inert: it changes nothing a run computes, and a saved-test run
       ignores all three.
+      *Done:* the three are one `TestRefDirective` with a `TestRefKind`. *Decided:* it must be
+      the **first line of the function's own body**, since it names the test the whole
+      function's directives belong to, and one inside a block or an arm would read as
+      conditional. That rule also makes "at most one" fall out: a second one is not first. A
+      callee's root must name exactly one function and not the holder itself. The live-set check
+      reuses `TestEntry.LiveSet`, and runs only on a file with no other error, since it follows
+      the `pass` mocks that analysis resolves. Codegen emits nothing for any of the three.
+      `TestSelector` rejects a test name that is not an identifier. `DirectiveTests`,
+      `TestRefSemanticTests` and `TestSelectorTests` cover it, and the `mock-function` fixture
+      checks that a run leaves a `#spec` line, and its callee's, as written.
 - [ ] **Literal rule** *(~1h)* — a function with a `#save` must have literal mock values and
       literal assert expected values:
       `'#save' stores literals; '#mock x: y + 1' is an expression`. A `#mock f() pass` line

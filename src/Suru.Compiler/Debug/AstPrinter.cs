@@ -107,6 +107,9 @@ public static class AstPrinter
                 AppendExpression(output, assert.Actual, depth + 1, withTypes);
                 AppendExpression(output, assert.Expected, depth + 1, withTypes);
                 break;
+            case TestRefDirective testRef:
+                AppendNode(output, depth, "TestRefDirective", testRef.Position, $"{testRef.Keyword} {testRef.Ref}");
+                break;
             default:
                 AppendNode(output, depth, statement.GetType().Name, statement.Position);
                 break;

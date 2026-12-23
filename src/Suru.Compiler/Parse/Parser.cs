@@ -1,3 +1,4 @@
+using System.Text;
 using Suru.Compiler.Lex;
 using Suru.Compiler.Parse.Ast;
 
@@ -222,7 +223,8 @@ public sealed class Parser
 
     /// <summary>
     /// A <c>#</c> test directive. Its name is an identifier, not a keyword, so <c>mock</c>,
-    /// <c>view</c> and <c>assert</c> stay usable as names everywhere else.
+    /// <c>view</c>, <c>assert</c>, <c>save</c>, <c>load</c> and <c>spec</c> stay usable as names
+    /// everywhere else.
     /// <para>
     /// A directive owns the rest of its line: it ends at its terminator (the <c>:</c> of a
     /// <c>#view</c>, the <c>)</c> of a <c>#assert</c>, the value of a <c>#mock</c>), and the two
@@ -240,10 +242,45 @@ public sealed class Parser
             "mock" => ParseMock(hash),
             "view" => ParseView(hash),
             "assert" => ParseAssert(hash),
+            "save" => ParseTestRef(hash, TestRefKind.Save),
+            "load" => ParseTestRef(hash, TestRefKind.Load),
+            "spec" => ParseTestRef(hash, TestRefKind.Spec),
             _ => throw new ParseException(
                 _tokens.SourcePath, name.Line, name.Column,
-                $"unknown directive '#{name.Text}'; expected '#mock', '#view' or '#assert'"),
+                $"unknown directive '#{name.Text}'; expected '#mock', '#view', '#assert', '#save', '#load' or '#spec'"),
         };
+    }
+
+    /// <summary>
+    /// <c>#save bulk</c>, or <c>#save price::bulk</c> in a callee; <c>#load</c> and <c>#spec</c>
+    /// alike. A test name is one identifier, so <c>price::bulk</c> reads the same here, in the
+    /// spec file and on the command line. Like a <c>#mock</c>, it carries no annotation, so
+    /// anything after it on the line is an error rather than text to discard.
+    /// </summary>
+    private Statement ParseTestRef(Token hash, TestRefKind kind)
+    {
+        var first = Expect(TokenKind.Identifier);
+        string? root = null;
+        SourcePosition? rootPosition = null;
+        var test = first;
+
+        if (_tokens.Current() is { Kind: TokenKind.Dot or TokenKind.ColonColon } separator && separator.Line == hash.Line)
+        {
+            var name = new StringBuilder(first.Text);
+            while (_tokens.Current().Kind == TokenKind.Dot)
+            {
+                _tokens.Next();
+                name.Append('.').Append(Expect(TokenKind.Identifier).Text);
+            }
+            _ = Expect(TokenKind.ColonColon);
+            root = name.ToString();
+            rootPosition = PositionOf(first);
+            test = Expect(TokenKind.Identifier);
+        }
+
+        RequireOneLine(hash, test);
+        RequireNothingElseOnTheLine(hash);
+        return new TestRefDirective(PositionOf(hash), kind, root, rootPosition, test.Text, PositionOf(test));
     }
 
     /// <summary>
@@ -371,7 +408,8 @@ public sealed class Parser
     }
 
     /// <summary>
-    /// Only <c>#mock</c> needs this: the other two discard the rest of their line.
+    /// Only the directives with no annotation need this (<c>#mock</c> and those naming a test):
+    /// <c>#view</c> and <c>#assert</c> discard the rest of their line.
     /// </summary>
     private void RequireNothingElseOnTheLine(Token hash)
     {

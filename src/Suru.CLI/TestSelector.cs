@@ -11,7 +11,10 @@ namespace Suru.CLI;
 /// </summary>
 /// <param name="Path">A <c>.suru</c> file or a folder; <c>.</c> when nothing was given.</param>
 /// <param name="Function">A dotted name such as <c>outer.helper</c>, the way codegen names a nested function.</param>
-/// <param name="Test">A saved test's name: everything after the second <c>::</c>, which may itself hold <c>::</c> or <c>/</c>.</param>
+/// <param name="Test">
+/// A saved test's name, after the second <c>::</c>. It is an identifier, as it is in the spec file
+/// and in <c>#save</c>, so <c>price::bulk</c> reads the same in all three.
+/// </param>
 public sealed record TestSelector(string Path, string? Function, string? Test)
 {
     public const string Separator = "::";
@@ -33,6 +36,9 @@ public sealed record TestSelector(string Path, string? Function, string? Test)
         if (test is { Length: 0 })
             return Fail($"expected a test name after '{function}{Separator}'");
 
+        if (test is not null && !IsIdentifier(test))
+            return Fail($"'{test}' is not a test name; a test name is an identifier like 'bulk'");
+
         return Ok(new TestSelector(path, function, test));
     }
 
@@ -46,12 +52,13 @@ public sealed record TestSelector(string Path, string? Function, string? Test)
         return index < 0 ? (text, null) : (text[..index], text[(index + Separator.Length)..]);
     }
 
-    // The lexer's identifier rule, per segment, so a selector names only what a program can.
-    private static bool IsFunctionName(string name) =>
-        name.Split('.').All(segment =>
-            segment.Length > 0
-            && char.IsLetter(segment[0])
-            && segment.All(c => char.IsLetterOrDigit(c) || c == '_'));
+    private static bool IsFunctionName(string name) => name.Split('.').All(IsIdentifier);
+
+    // The lexer's identifier rule, so a selector names only what a program can.
+    private static bool IsIdentifier(string name) =>
+        name.Length > 0
+        && char.IsLetter(name[0])
+        && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
     private static Result<TestSelector, ArgsError> Ok(TestSelector selector) =>
         Result.Ok<TestSelector, ArgsError>(selector);

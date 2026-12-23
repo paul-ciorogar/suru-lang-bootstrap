@@ -101,6 +101,14 @@ public class MockFunctionTests
     }
 
     [Fact]
+    public void ASpecLineIsLeftAsItIs()
+    {
+        // '#spec' only records which saved test is in the source; a run neither reads nor rewrites it.
+        Assert.Contains("fn sideEffects() i64 {\n  #spec bulk\n", Body("sideEffects", "sideEffects"));
+        Assert.Contains("fn noisy(n i64) i64 {\n  #spec sideEffects::bulk\n", Body("sideEffects", "noisy"));
+    }
+
+    [Fact]
     public void ARecursiveCallIsMockedInsideItsOwnBody()
     {
         Assert.Contains("  #view r: 40\n", Body("fact", "fact"));
