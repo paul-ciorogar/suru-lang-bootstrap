@@ -175,7 +175,7 @@ internal sealed class SpecReader
     private TestSpecValue ReadValue()
     {
         var value = ReadExpression();
-        if (value.Expression is not (BoolLiteral or IntLiteral or FloatLiteral))
+        if (!value.Expression.IsLiteral)
             throw new ParseException(
                 _path, value.Expression.Position.Line, value.Expression.Position.Column,
                 $"'{value.Text}' is not constant data; a saved value must be a literal");

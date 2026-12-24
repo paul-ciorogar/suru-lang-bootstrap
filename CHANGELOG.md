@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `#save` stores literals (Phase D.3)
+- **A function whose first line is `#save` must hold literals** as its own mock values and assert expected values, since a saved test holds only constant data: `'#save' stores literals; '#mock x: y + 1' is an expression`. `pass` and `skip` are syntax and always allowed. A nested `fn` is checked only under its own `#save`, and `#load` and `#spec` are not checked
+- **`Expression.IsLiteral`** is the one constant-data rule, now shared by a file-level `let`, the spec reader and `#save`
+- **The parser keeps each value as written**: `MockDirective.ValueText`, `MockCallDirective.ValueText` and `AssertDirective.ExpectedText`, beside `ActualText`, so a save can store `0xff` as `0xff`
+- **`doc/testing.md`** mentions the rule, and `doc/RD/todo_test.md` ticks the item
+
 ### Added — `#save`, `#load` and `#spec` parse (Phase D.3)
 - **`#save <test>`, `#load <test>` and `#spec <test>`** parse into a `TestRefDirective`. A callee writes `#save price::bulk` (or `outer.helper::bulk`) for its block of another function's test. A test name is one identifier, and the directive ends at the end of its line, like `#mock`. A production build drops the line, as it drops every directive
 - **The directive must be the first line of the function's own body.** Anywhere else, including inside a `{}` block or an `if` arm, is `'#save' must be the first line of the function's body`. A second one is `a function holds at most one '#save', '#load' or '#spec'`

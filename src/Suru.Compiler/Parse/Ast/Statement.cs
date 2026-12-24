@@ -125,11 +125,17 @@ public sealed class MockDirective(
     SourcePosition position,
     string name,
     SourcePosition namePosition,
-    Expression value) : Directive(position)
+    Expression value,
+    string valueText) : Directive(position)
 {
     public string Name { get; } = name;
     public SourcePosition NamePosition { get; } = namePosition;
     public Expression Value { get; } = value;
+
+    /// <summary>
+    /// <see cref="Value"/> as it was written: what a save stores, so <c>0xff</c> stays <c>0xff</c>.
+    /// </summary>
+    public string ValueText { get; } = valueText;
 }
 
 /// <summary>What a <see cref="MockCallDirective"/> does to the call it covers.</summary>
@@ -159,7 +165,8 @@ public sealed class MockCallDirective(
     string name,
     SourcePosition namePosition,
     MockKind kind,
-    Expression? value) : Directive(position)
+    Expression? value,
+    string? valueText) : Directive(position)
 {
     public string Name { get; } = name;
     public SourcePosition NamePosition { get; } = namePosition;
@@ -167,6 +174,9 @@ public sealed class MockCallDirective(
 
     /// <summary>Set exactly when <see cref="Kind"/> is <see cref="MockKind.Value"/>.</summary>
     public Expression? Value { get; } = value;
+
+    /// <inheritdoc cref="MockDirective.ValueText"/>
+    public string? ValueText { get; } = valueText;
 }
 
 /// <summary>Which of the three directives naming a saved test a <see cref="TestRefDirective"/> is.</summary>
@@ -237,7 +247,8 @@ public sealed class AssertDirective(
     int id,
     Expression actual,
     string actualText,
-    Expression expected) : Directive(position)
+    Expression expected,
+    string expectedText) : Directive(position)
 {
     /// <inheritdoc cref="ViewDirective.Id"/>
     public int Id { get; } = id;
@@ -251,4 +262,7 @@ public sealed class AssertDirective(
     public string ActualText { get; } = actualText;
 
     public Expression Expected { get; } = expected;
+
+    /// <inheritdoc cref="MockDirective.ValueText"/>
+    public string ExpectedText { get; } = expectedText;
 }

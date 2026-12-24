@@ -212,4 +212,167 @@ public class TestRefSemanticTests
             [Error(3, 10, "'tax' expects 0 arguments, got 1")],
             Analyze(PassedThrough.Replace("return tax()", "return tax(1)")));
     }
+
+    // ---- what '#save' stores ----
+
+    [Fact]
+    public void RejectsAVariableMockThatIsAnExpression()
+    {
+        Assert.Equal(
+            [Error(5, 12, "'#save' stores literals; '#mock x: y + 1' is an expression")],
+            Analyze(
+                """
+                fn price() void {
+                  #save bulk
+                  let y i64: 1
+                  let x i64: 1
+                  #mock x: y + 1
+                  printLn(x)
+                }
+                """));
+    }
+
+    [Fact]
+    public void RejectsAFunctionMockThatIsAnExpression()
+    {
+        Assert.Equal(
+            [Error(3, 17, "'#save' stores literals; '#mock tax(): (1 + 2)' is an expression")],
+            Analyze(
+                """
+                fn price() i64 {
+                  #save bulk
+                  #mock tax(): (1 + 2)
+                  return tax()
+                }
+                fn tax() i64 {
+                  return 1
+                }
+                """));
+    }
+
+    [Fact]
+    public void RejectsAnExpectedValueThatIsAnExpression()
+    {
+        Assert.Equal(
+            [Error(4, 18, "'#save' stores literals; '#assert(t * 2, t+2)' is an expression")],
+            Analyze(
+                """
+                fn price() void {
+                  #save bulk
+                  let t i64: 2
+                  #assert(t * 2, t+2)
+                }
+                """));
+    }
+
+    [Fact]
+    public void RejectsAnExpressionInsideABlockAndAnArm()
+    {
+        Assert.Equal(
+            [
+                Error(5, 14, "'#save' stores literals; '#mock x: x' is an expression"),
+                Error(8, 14, "'#save' stores literals; '#mock x: -x' is an expression"),
+            ],
+            Analyze(
+                """
+                fn price() void {
+                  #save bulk
+                  let x i64: 1
+                  {
+                    #mock x: x
+                  }
+                  if x = 1 {
+                    #mock x: -x
+                  }
+                }
+                """));
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("-1")]
+    [InlineData("0xff")]
+    public void AcceptsAnIntegerLiteral(string literal)
+    {
+        Assert.Empty(Analyze(
+            $"fn price() void {{\n  #save bulk\n  let x i64: 0\n  #mock x: {literal}\n  #assert(x * 2, {literal})\n}}"));
+    }
+
+    [Fact]
+    public void AcceptsEveryKindOfLiteralAndEveryFunctionMock()
+    {
+        // 'pass' and 'skip' are syntax, not values; an assert's actual side is the code under test.
+        Assert.Empty(Analyze(
+            """
+            fn price() void {
+              #save bulk
+              let rate f64: 0.0
+              let ok bool: false
+              #mock rate: 1.5
+              #mock ok: true
+              #mock tax(): -2
+              let t i64: tax()
+              #mock log() skip
+              log()
+              #mock fee() pass
+              #assert(t + fee(), 3)
+              #assert(rate * 2.0, 3.0)
+            }
+            fn tax() i64 {
+              return 1
+            }
+            fn fee() i64 {
+              return 1
+            }
+            fn log() void {
+              printLn(1)
+            }
+            """));
+    }
+
+    [Theory]
+    [InlineData("spec")]
+    [InlineData("load")]
+    public void DoesNotCheckATestThatIsNotSaved(string keyword)
+    {
+        Assert.Empty(Analyze(
+            $"fn price() void {{\n  #{keyword} bulk\n  let x i64: 1\n  #mock x: x + 1\n  #assert(x, x)\n}}"));
+    }
+
+    [Fact]
+    public void DoesNotCheckANestedFunction()
+    {
+        // The nested body is a function of its own, saved only under its own '#save'.
+        Assert.Empty(Analyze(
+            """
+            fn outer() void {
+              #save bulk
+              fn helper() void {
+                let x i64: 1
+                #mock x: x + 1
+              }
+              helper()
+            }
+            """));
+    }
+
+    [Fact]
+    public void ChecksACalleeSave()
+    {
+        Assert.Equal(
+            [Error(8, 12, "'#save' stores literals; '#mock x: x * 2' is an expression")],
+            Analyze(
+                """
+                fn price() i64 {
+                  #mock tax() pass
+                  return tax()
+                }
+                fn tax() i64 {
+                  #save price::bulk
+                  let x i64: 1
+                  #mock x: x * 2
+                  return x
+                }
+                """));
+    }
 }

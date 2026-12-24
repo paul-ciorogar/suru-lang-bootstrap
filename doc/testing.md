@@ -722,7 +722,9 @@ There is no way yet to name a set of values and switch between them, so a functi
 set at a time, its working copy. Saved tests (`#save`, `#spec` and `#load`, and a spec file
 beside the source) are designed for that. The three directives already parse, as the first
 line of a function's body (`#save bulk`, or `#save price::bulk` in a function `price` passes
-through), but a run does nothing with them yet. `suru test hello.suru::price::bulk` already
+through), but a run does nothing with them yet. A function under `#save` already has to hold
+what a save could store: each mock's value and each assert's expected value must be a literal
+(`'#save' stores literals; '#mock x: y + 1' is an expression`). `suru test hello.suru::price::bulk` already
 reads as a selector, but a test name is rejected with `saved tests are not supported yet`.
 
 **Mocking a [constant](bindings.md#constants)** is not supported. `#mock` on one is rejected

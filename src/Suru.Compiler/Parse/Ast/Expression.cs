@@ -6,6 +6,14 @@ public abstract class Expression(SourcePosition position)
 
     /// <summary>Filled in by the semantic analyzer; null until then, or if analysis failed.</summary>
     public SuruType? Type { get; internal set; }
+
+    /// <summary>
+    /// Constant data, the one rule a file-level <c>let</c>, a saved test's value and a
+    /// <c>#save</c> function's values share: nothing evaluates at compile time, and a saved value
+    /// must mean the same thing whatever the code around it becomes. <c>-1</c> is one, since the
+    /// parser folds the sign into the literal.
+    /// </summary>
+    public bool IsLiteral => this is BoolLiteral or IntLiteral or FloatLiteral;
 }
 
 public sealed class BoolLiteral(SourcePosition position, bool value) : Expression(position)

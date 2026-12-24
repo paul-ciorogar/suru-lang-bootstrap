@@ -162,7 +162,7 @@ public sealed class SemanticAnalyzer
     private void DeclareConstant(LetStatement let)
     {
         SuruType? valueType = null;
-        if (let.Value is BoolLiteral or IntLiteral or FloatLiteral)
+        if (let.Value.IsLiteral)
             valueType = AnalyzeExpression(let.Value);
         else
             Error(let.Value.Position, "a constant's value must be a literal");
@@ -355,11 +355,38 @@ public sealed class SemanticAnalyzer
         AnalyzeScope(declaration.Body, declaration);
         _function = enclosing;
 
+        // A '#save' that is not the first line has already reported itself, and saves nothing.
+        if (declaration.Body.Statements.FirstOrDefault() is TestRefDirective { Kind: TestRefKind.Save })
+            RequireSavedLiterals(declaration);
+
         if (declaration.ReturnType is { } returnType
             && returnType != SuruType.Void
             && !AlwaysReturns(declaration.Body))
             Error(declaration.Position,
                 $"'{declaration.Name}' must return a value of type '{returnType}' on every path");
+    }
+
+    /// <summary>
+    /// A save writes each value as constant data, which is what lets one binary hold every test of
+    /// a file and a saved value outlive the names around it. Refused here, at the build, rather
+    /// than by a run that has already succeeded. A nested <c>fn</c> is a function of its own, and
+    /// saves only under its own <c>#save</c>.
+    /// </summary>
+    private void RequireSavedLiterals(FunctionDeclaration declaration)
+    {
+        foreach (var statement in FunctionBody.Statements(declaration))
+        {
+            var (value, written) = statement switch
+            {
+                MockDirective mock => (mock.Value, $"#mock {mock.Name}: {mock.ValueText}"),
+                MockCallDirective { Value: { } mocked } mock => (mocked, $"#mock {mock.Name}(): {mock.ValueText}"),
+                AssertDirective assert => (assert.Expected, $"#assert({assert.ActualText}, {assert.ExpectedText})"),
+                _ => default((Expression?, string)),
+            };
+
+            if (value is { IsLiteral: false })
+                Error(value.Position, $"'#save' stores literals; '{written}' is an expression");
+        }
     }
 
     private void AnalyzeReturn(ReturnStatement returned)

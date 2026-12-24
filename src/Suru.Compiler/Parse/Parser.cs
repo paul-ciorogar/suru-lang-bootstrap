@@ -297,10 +297,10 @@ public sealed class Parser
             return ParseMockCall(hash, name);
 
         _ = Expect(TokenKind.Colon);
-        var value = ParseExpression();
+        var (value, valueText) = ParseWritten();
         RequireOneLine(hash, _tokens.LastConsumed!);
         RequireNothingElseOnTheLine(hash);
-        return new MockDirective(PositionOf(hash), name.Text, PositionOf(name), value);
+        return new MockDirective(PositionOf(hash), name.Text, PositionOf(name), value, valueText);
     }
 
     /// <summary>
@@ -322,32 +322,33 @@ public sealed class Parser
         RequireOneLine(hash, Expect(TokenKind.RightParen));
 
         var next = _tokens.Current();
-        var (kind, value) = next switch
+        var (kind, value, valueText) = next switch
         {
             { Kind: TokenKind.Colon } when next.Line == hash.Line =>
-                (MockKind.Value, ParseMockValue()),
+                ParseMockValue(),
             { Kind: TokenKind.Identifier, Text: "skip" } when next.Line == hash.Line =>
-                (MockKind.Skip, SkipToken()),
+                SkipToken(MockKind.Skip),
             { Kind: TokenKind.Identifier, Text: "pass" } when next.Line == hash.Line =>
-                (MockKind.Pass, SkipToken()),
+                SkipToken(MockKind.Pass),
             _ => throw new ParseException(
                 _tokens.SourcePath, next.Line, next.Column, $"expected ':', 'skip' or 'pass' after '#mock {name.Text}()'"),
         };
 
         RequireOneLine(hash, _tokens.LastConsumed!);
         RequireNothingElseOnTheLine(hash);
-        return new MockCallDirective(PositionOf(hash), name.Text, PositionOf(name), kind, value);
+        return new MockCallDirective(PositionOf(hash), name.Text, PositionOf(name), kind, value, valueText);
 
-        Expression? ParseMockValue()
+        (MockKind, Expression?, string?) ParseMockValue()
         {
             _ = Expect(TokenKind.Colon);
-            return ParseExpression();
+            var written = ParseWritten();
+            return (MockKind.Value, written.Expression, written.Text);
         }
 
-        Expression? SkipToken()
+        (MockKind, Expression?, string?) SkipToken(MockKind kind)
         {
             _tokens.Next();
-            return null;
+            return (kind, null, null);
         }
     }
 
@@ -380,16 +381,14 @@ public sealed class Parser
     {
         _ = Expect(TokenKind.LeftParen);
         var args = new List<Expression>();
-        var actualText = "";
+        var texts = new List<string>();
         if (_tokens.Current().Kind != TokenKind.RightParen)
         {
-            var first = _tokens.Current();
-            args.Add(ParseExpression());
-            actualText = _tokens.Slice(first, _tokens.LastConsumed!);
+            Add(ParseWritten());
             while (_tokens.Current().Kind == TokenKind.Comma)
             {
                 _tokens.Next();
-                args.Add(ParseExpression());
+                Add(ParseWritten());
             }
         }
 
@@ -404,7 +403,24 @@ public sealed class Parser
                 _tokens.SourcePath, hash.Line, hash.Column, $"'#assert' expects 2 arguments, got {args.Count}");
 
         _tokens.DiscardRestOfLine();
-        return new AssertDirective(PositionOf(hash), _directives++, args[0], actualText, args[1]);
+        return new AssertDirective(PositionOf(hash), _directives++, args[0], texts[0], args[1], texts[1]);
+
+        void Add((Expression Expression, string Text) written)
+        {
+            args.Add(written.Expression);
+            texts.Add(written.Text);
+        }
+    }
+
+    /// <summary>
+    /// An expression beside its text as written, which a saved test keeps: the tree drops
+    /// parentheses and a literal's spelling (<c>0xff</c>).
+    /// </summary>
+    private (Expression Expression, string Text) ParseWritten()
+    {
+        var first = _tokens.Current();
+        var expression = ParseExpression();
+        return (expression, _tokens.Slice(first, _tokens.LastConsumed!));
     }
 
     /// <summary>

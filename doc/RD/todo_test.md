@@ -1059,10 +1059,18 @@ defined zeros, so each task before it lands with no change to any run's results.
       `TestSelector` rejects a test name that is not an identifier. `DirectiveTests`,
       `TestRefSemanticTests` and `TestSelectorTests` cover it, and the `mock-function` fixture
       checks that a run leaves a `#spec` line, and its callee's, as written.
-- [ ] **Literal rule** *(~1h)* — a function with a `#save` must have literal mock values and
+- [x] **Literal rule** *(~1h)* — a function with a `#save` must have literal mock values and
       literal assert expected values:
       `'#save' stores literals; '#mock x: y + 1' is an expression`. A `#mock f() pass` line
       is saved as `mock f() pass`, and a `#mock f() skip` line as `mock f() skip` (Change 8).
+      *Done:* `Expression.IsLiteral` is the one constant-data rule, shared by a file-level `let`,
+      `SpecReader` and this check. The analyzer runs it after a body whose first line is `#save`,
+      over the function's own directives only (`FunctionBody`), so a nested `fn` is checked only
+      under its own `#save`. A callee's `#save price::bulk` is checked the same way. `pass` and
+      `skip` are syntax and always pass, and `#load` and `#spec` are not checked. The parser now
+      keeps each value as written (`MockDirective.ValueText`, `MockCallDirective.ValueText`,
+      `AssertDirective.ExpectedText`) beside the existing `ActualText`, which the message quotes
+      and Save on success will store. `TestRefSemanticTests` and `DirectiveTests` cover it.
 - [ ] **Save on success** *(~2h)* — a working-copy run of one function with no failed assert, no
       crash and no stop writes its row, and the rows of every live callee that has a `#save` naming this
       test, replacing only those rows. Each of those `#save` lines then becomes `#spec`, in the

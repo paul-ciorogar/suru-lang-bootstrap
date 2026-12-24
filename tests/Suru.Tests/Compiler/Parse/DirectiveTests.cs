@@ -193,6 +193,18 @@ public class DirectiveTests
     }
 
     [Fact]
+    public void ValuesKeepTheirSpellingAsWritten()
+    {
+        // Not in the dump: a save stores each value as written, so 0xff stays 0xff.
+        Assert.Equal("(1  + 2)", ParseSingle<AssertDirective>("#assert(x, (1  + 2))").ExpectedText);
+        Assert.Equal("0xff", ParseSingle<MockDirective>("#mock mask: 0xff").ValueText);
+
+        var mock = ParseSingle<MockCallDirective>("#mock tax(): -0x10");
+        Assert.Equal("-0x10", mock.ValueText);
+        Assert.Null(ParseSingle<MockCallDirective>("#mock tax() pass").ValueText);
+    }
+
+    [Fact]
     public void NumbersReportingDirectivesInSourceOrder()
     {
         Assert.Equal(
