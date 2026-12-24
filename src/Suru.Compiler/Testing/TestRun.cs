@@ -40,8 +40,13 @@ public static class TestRun
     /// lines are annotated: every other function ran its production body, and writing
     /// <c>undefined</c> into its lines would claim they were considered and not reached.
     /// </param>
+    /// <param name="saved">
+    /// The <c>#save</c>s whose blocks were written to the spec. Each becomes <c>#spec</c> in the
+    /// same write as the annotations, since the source now holds that saved test.
+    /// </param>
     public static TestResult Report(
-        Module module, TestEntryPoint entry, string sourcePath, ChannelRun run)
+        Module module, TestEntryPoint entry, string sourcePath, ChannelRun run,
+        IReadOnlyList<TestRefDirective> saved)
     {
         var directives = CollectDirectives(entry.Live);
 
@@ -154,7 +159,7 @@ public static class TestRun
         foreach (var id in pending)
             annotations[directives[id].Position] = ended ? Undefined : Unknown;
 
-        Annotate(sourcePath, annotations);
+        Annotate(sourcePath, annotations, saved);
 
         // Source order, since the parser numbers directives as it meets them. Outside a loop
         // that is also arrival order; inside one, source order is the readable answer.
@@ -279,12 +284,20 @@ public static class TestRun
     /// </para>
     /// </summary>
     private static void Annotate(
-        string sourcePath, IReadOnlyDictionary<SourcePosition, string> annotations)
+        string sourcePath, IReadOnlyDictionary<SourcePosition, string> annotations,
+        IReadOnlyList<TestRefDirective> saved)
     {
-        if (annotations.Count == 0)
+        if (annotations.Count == 0 && saved.Count == 0)
             return;
 
         var lines = File.ReadAllText(sourcePath).Split('\n');
+
+        foreach (var testRef in saved)
+        {
+            var index = testRef.Position.Line - 1;
+            if (index >= 0 && index < lines.Length)
+                lines[index] = SavedAsSpec(lines[index], testRef.Position.Column - 1);
+        }
 
         foreach (var (position, text) in annotations)
         {
@@ -300,6 +313,21 @@ public static class TestRun
         }
 
         File.WriteAllText(sourcePath, string.Join('\n', lines));
+    }
+
+    /// <summary>
+    /// <c>#save bulk</c> as <c>#spec bulk</c>. The word follows the <c>#</c>, perhaps after spaces,
+    /// since the lexer reads them as two tokens.
+    /// </summary>
+    private static string SavedAsSpec(string line, int hash)
+    {
+        var word = hash + 1;
+        while (word < line.Length && line[word] is ' ' or '\t')
+            word++;
+
+        return string.CompareOrdinal(line, word, "save", 0, 4) == 0
+            ? line[..word] + "spec" + line[(word + 4)..]
+            : line;
     }
 
     /// <summary>

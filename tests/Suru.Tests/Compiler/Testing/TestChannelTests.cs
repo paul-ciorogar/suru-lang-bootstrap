@@ -468,7 +468,7 @@ public class TestChannelTests : IClassFixture<CChildren>
         var main = module.Statements.OfType<FunctionDeclaration>().Single(f => f.Name == "main");
         var entry = new TestEntryPoint(
             "main", main, new HashSet<FunctionDeclaration> { main }, unmocked ?? []);
-        return TestRun.Report(module, entry, sourcePath, run);
+        return TestRun.Report(module, entry, sourcePath, run, saved: []);
     }
 
     private string Write(string name, string text)

@@ -6,16 +6,19 @@ namespace Suru.Tests;
 
 /// <summary>
 /// A fixture put through <c>suru test</c>, with the source as the run left it and as a
-/// second run left it — the pair is what proves annotating is idempotent.
+/// second run left it — the pair is what proves annotating is idempotent — and the same pair for
+/// the spec beside it, null where there was none.
 /// </summary>
-public sealed record FixtureTestRun(TestResult Result, string Source, string SourceAfterRerun);
+public sealed record FixtureTestRun(
+    TestResult Result, string Source, string SourceAfterRerun, string? Spec, string? SpecAfterRerun);
 
 /// <summary>
 /// A fixture put through <c>suru test</c> where the run itself failed, with the source as that
 /// run left it — which, for a run that failed, should be exactly as it was — and what the
-/// program printed before it failed.
+/// program printed before it failed, and the spec the run saved, null where there was none.
 /// </summary>
-public sealed record FailedTestRun(IReadOnlyList<string> Errors, string Source, string Output);
+public sealed record FailedTestRun(
+    IReadOnlyList<string> Errors, string Source, string Output, string? Spec, IReadOnlyList<SavedBlock> Saved);
 
 [CollectionDefinition("Integration")]
 public class IntegrationCollection : ICollectionFixture<CompiledFixtures> { }
@@ -100,12 +103,13 @@ public sealed class CompiledFixtures : IDisposable
                 $"Fixture '{name}' failed to compile:\n{string.Join("\n", result.Errors)}");
 
         var annotated = File.ReadAllText(sourcePath);
+        var spec = SpecText(sourcePath);
 
         // The second run reads back what the first one wrote, which is the only way to find
         // out whether an annotated directive still parses and lands in the same place.
         _ = compiler.Test(buildDir, function);
 
-        return new FixtureTestRun(result, annotated, File.ReadAllText(sourcePath));
+        return new FixtureTestRun(result, annotated, File.ReadAllText(sourcePath), spec, SpecText(sourcePath));
     }
 
     private FailedTestRun RunTestsExpectingFailure(string name, string function, TestOptions options)
@@ -121,7 +125,14 @@ public sealed class CompiledFixtures : IDisposable
             throw new InvalidOperationException(
                 $"Fixture '{name}' was expected to fail its test run, but the run succeeded.");
 
-        return new FailedTestRun(result.Errors, File.ReadAllText(sourcePath), result.Output);
+        return new FailedTestRun(
+            result.Errors, File.ReadAllText(sourcePath), result.Output, SpecText(sourcePath), result.Saved);
+    }
+
+    private static string? SpecText(string sourcePath)
+    {
+        var specPath = SpecSave.PathFor(sourcePath);
+        return File.Exists(specPath) ? File.ReadAllText(specPath) : null;
     }
 
     /// <summary>Locates a fixture's source, for tests that drive the compiler themselves.</summary>

@@ -631,7 +631,7 @@ Terms used below:
 
   | You write | On a run | Then the line becomes |
   |---|---|---|
-  | `#save <name>` | if the run succeeded, the working copy is written to the spec as `<name>` | `#spec <name>` |
+  | `#save <name>` | after analysis, before the build, the working copy is written to the spec as `<name>`, whatever the run then does | `#spec <name>` |
   | `#load <name>` | before the build, the row `<name>` is written into the source's mock and assert values | `#spec <name>` |
   | `#spec <name>` | nothing; it records which test the working copy was last saved as or loaded from | unchanged |
 
@@ -641,9 +641,11 @@ Terms used below:
   undo history is the safety net, and the LSP will give a gentler loop. A `#spec` whose values
   have since been edited raises no warning either. The line records where the values came from,
   not that they are unchanged. `#save` and `#load`
-  rewrite themselves, so two runs of the same file are not the same operation. That is why both
-  are honoured only on a run that otherwise succeeded, and why a failed run leaves the line as
-  `#save` or `#load`, ready to retry.
+  rewrite themselves, so two runs of the same file are not the same operation. Neither waits
+  for the run's outcome, because neither reads anything the run computes: `#load` writes the
+  row into the source before the build, and `#save` writes the source's literals to the row
+  before it. A run whose source is never rewritten (a build that failed, a channel failure)
+  leaves the line as `#save` or `#load`, and the next run does it again.
 - **Live / inert**: a live function's directives run in this run. An inert function runs its
   production body, and its directives are comments.
 
@@ -1070,14 +1072,34 @@ defined zeros, so each task before it lands with no change to any run's results.
       `skip` are syntax and always pass, and `#load` and `#spec` are not checked. The parser now
       keeps each value as written (`MockDirective.ValueText`, `MockCallDirective.ValueText`,
       `AssertDirective.ExpectedText`) beside the existing `ActualText`, which the message quotes
-      and Save on success will store. `TestRefSemanticTests` and `DirectiveTests` cover it.
-- [ ] **Save on success** *(~2h)* — a working-copy run of one function with no failed assert, no
-      crash and no stop writes its row, and the rows of every live callee that has a `#save` naming this
-      test, replacing only those rows. Each of those `#save` lines then becomes `#spec`, in the
-      same source write as the annotations. The spec is written atomically (temp file + rename),
-      and **before** the source, so a crash between the two leaves a `#save` that saves again
-      rather than a `#spec` naming a row that was never written. A run that failed writes nothing
-      and leaves `#save` in place.
+      and Save will store. `TestRefSemanticTests` and `DirectiveTests` cover it.
+- [x] **Save** *(~2h)* — a working-copy run of one function writes its row, and the rows of
+      every live callee that has a `#save` naming this test, replacing only those rows. The save
+      happens **after analysis and before the build**, so it does not depend on how the run
+      ends (*decided*): a failed assert, a crash, a stop or a timeout says something about the
+      code, not about the test, and a test written ahead of the code it checks is meant to fail.
+      A code change can also make a test that passed hang, so even a timeout is no reason to
+      refuse it. A saved test that fails keeps failing in saved-test runs until the code is
+      fixed, with no second save. Only a file that does not analyze saves nothing, since the
+      literal rule and the live-set check are what make a row storable. Each of those `#save`
+      lines then becomes `#spec`, in the same source write as the annotations. The spec is
+      written atomically (temp file + rename), and **before** the source, so a crash between the
+      two leaves a `#save` that saves again rather than a `#spec` naming a row that was never
+      written. A run that never writes the source (a channel failure) leaves `#save`, and the
+      next run writes the same row again. The CLI says what it saved, e.g. `saved 'bulk'`.
+      *Decided:* a callee's `#save price::bulk` is saved only when `price`'s own first line is
+      `#save bulk` or `#spec bulk`, so one run never writes blocks of two tests. Otherwise the
+      run warns `'#save price::bulk' in 'tax' was not saved: 'price' holds no test 'bulk'`. A
+      `.spec` that does not parse fails the run and is left as it is.
+      *Done:* `Compiler.Build` is split into `Analyze` and `Emit`, and `Test` runs `SpecSave.Save`
+      between them. `SpecSave.Plan` is the pure part: it builds each row from the holder's own
+      mocks and asserts, kept as written, and replaces only that block. `Save` reads the spec
+      only when there is something to save, and renames a temporary file over it. `TestRun.Report`
+      takes the saved `#save`s and rewrites each to `#spec` in the annotation write. `TestResult`
+      carries `Saved` and `Unsaved` on every path, a failed run's included, and `suru test`
+      prints `saved 'bulk' of price, tax to main.spec`. `SpecSaveTests` covers the rows and the
+      merge, and `SaveTests` runs the `save` fixture: a failing assert, a stop and a killed run
+      all save.
 - [ ] **Load** *(~2h)* — a `#load <name>` is resolved **before the build**: the row is read and
       matched to the code exactly as for a saved test, each matched mock's value and assert's
       expected value in the source is replaced by the row's literal, and the line becomes
@@ -1143,7 +1165,7 @@ defined zeros, so each task before it lands with no change to any run's results.
 
 - **Selector:** `dir/file.suru::fn::test`. An all-slash form would be ambiguous whenever a folder
   is named like a function.
-- **Source ⇄ spec:** `#save` → `#spec` on success, `#load` → `#spec` before the build, and
+- **Source ⇄ spec:** `#save` → `#spec` whatever the run's outcome, `#load` → `#spec` before the build, and
   `#spec` names the test that is in the source (see "The model").
 - **A saved assert stores the expected value** written in the source, not a snapshot.
 - **An uncovered call runs the callee inert.**

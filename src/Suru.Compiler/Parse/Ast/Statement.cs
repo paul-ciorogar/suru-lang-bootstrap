@@ -182,7 +182,7 @@ public sealed class MockCallDirective(
 /// <summary>Which of the three directives naming a saved test a <see cref="TestRefDirective"/> is.</summary>
 public enum TestRefKind
 {
-    /// <summary><c>#save</c>: a run that succeeds writes the working copy to the spec as this test.</summary>
+    /// <summary><c>#save</c>: before the build, the working copy is written to the spec as this test, whatever the run then does.</summary>
     Save,
 
     /// <summary><c>#load</c>: before the build, this test's saved values are written into the source.</summary>

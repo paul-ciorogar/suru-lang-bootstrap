@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added — `#save` writes the spec (Phase D.3)
+- **`#save bulk` writes the function's working copy to `main.spec`** as the test `bulk`: each `#mock` value and `#assert` expected value as written, in source order. The line then becomes `#spec bulk`, in the same source write as the annotations
+- **The save happens after analysis and before the build**, so a failing assert, a stop, a crash or a timeout still saves: each is a verdict on the code, not on the test, and a test written ahead of its code is meant to fail. A run whose source is never written (a channel failure) keeps its `#save`, and the next run saves the same row again
+- **A callee's `#save price::bulk`** is saved in the same run, but only when `price`'s first line is `#save bulk` or `#spec bulk`; otherwise `suru test` warns `'#save price::bulk' in 'tax' was not saved: 'price' holds no test 'bulk'`
+- **A save replaces only the blocks it writes**, and renames a temporary file over the spec. A spec that does not parse fails the run with its position and is left as it is. A run with no `#save` never reads the spec
+- **`suru test` says what it saved**: `saved 'bulk' of price, tax to main.spec`, on a failed run too. `TestResult` carries `Saved` and `Unsaved`
+- **`Compiler.Build` is split into `Analyze` and `Emit`**, so a test run can save between them. `TestRun.Report` takes the saved `#save`s
+- **`SpecSaveTests`** covers the rows and the merge in-process, and **`SaveTests`** runs the new `save` fixture: a failing assert, a stop and a killed run all save, and a rerun changes nothing. `FixtureTestRun` and `FailedTestRun` now carry the spec text
+- **`doc/testing.md`** gains "Saving a test"; `doc/spec-file.md`'s status and `doc/RD/todo_test.md`'s Save item are updated
+
 ### Added — `#save` stores literals (Phase D.3)
 - **A function whose first line is `#save` must hold literals** as its own mock values and assert expected values, since a saved test holds only constant data: `'#save' stores literals; '#mock x: y + 1' is an expression`. `pass` and `skip` are syntax and always allowed. A nested `fn` is checked only under its own `#save`, and `#load` and `#spec` are not checked
 - **`Expression.IsLiteral`** is the one constant-data rule, now shared by a file-level `let`, the spec reader and `#save`

@@ -712,6 +712,45 @@ inert: `main` would still print 13, and `square`'s lines would stay exactly as t
 A parameter is a variable like any `let`, so in a live callee `#mock n: 7` as the body's first
 line replaces whatever argument the caller passed.
 
+## Saving a test
+
+`#save <name>` as the first line of the function under test writes its working copy to the
+spec beside the source, `price.spec` for `price.suru`, as the test `<name>`. The saved test
+holds each `#mock` value and each `#assert` expected value as written (`0xff` stays `0xff`), so
+every one of them has to be a literal:
+`'#save' stores literals; '#mock x: y + 1' is an expression`. The file's layout is in
+[spec-file.md](spec-file.md).
+
+```
+fn price(qty i64) i64 {
+  #save bulk
+  #mock qty: 10
+  #assert(qty * 5, 60):
+  return qty * 5
+}
+```
+
+The save happens **before the build**, so how the run ends does not matter. A failing assert,
+a stop on an undefined condition, a crash or a timeout is a verdict on the code, not on the
+test, and a test written ahead of the code it checks is meant to fail. Only a file that does
+not compile saves nothing. The run says what it saved:
+
+```
+saved 'bulk' of price to price.spec
+```
+
+The `#save` line then becomes `#spec bulk`, in the same write as the annotations, so the next
+run does not save again. `#spec` names the saved test the working copy holds; change it back to
+`#save` to save your edits. A run whose source is never written, such as one killed at its
+deadline, leaves `#save` in place, and the next run writes the same test again. A save replaces
+only the blocks it writes, and a `.spec` that does not parse is reported and left alone, with
+nothing saved.
+
+A function that runs live in the test (one `price` passes through with `#mock tax() pass`)
+saves its own lines into that test with `#save price::bulk`. It is saved only when `price`'s
+first line names the same test, `#save bulk` or `#spec bulk`. Otherwise the run warns:
+`'#save price::bulk' in 'tax' was not saved: 'price' holds no test 'bulk'`.
+
 ## Not yet supported
 
 A run tests **one function, named**. `suru test hello.suru` with no function, and
@@ -719,13 +758,10 @@ A run tests **one function, named**. `suru test hello.suru` with no function, an
 holds a directive, each on its own.
 
 There is no way yet to name a set of values and switch between them, so a function carries one
-set at a time, its working copy. Saved tests (`#save`, `#spec` and `#load`, and a spec file
-beside the source) are designed for that. The three directives already parse, as the first
-line of a function's body (`#save bulk`, or `#save price::bulk` in a function `price` passes
-through), but a run does nothing with them yet. A function under `#save` already has to hold
-what a save could store: each mock's value and each assert's expected value must be a literal
-(`'#save' stores literals; '#mock x: y + 1' is an expression`). `suru test hello.suru::price::bulk` already
-reads as a selector, but a test name is rejected with `saved tests are not supported yet`.
+set at a time, its working copy. A test can be [saved](#saving-a-test), but not yet loaded
+back: `#load` parses and does nothing, and a saved test is not run. `suru test
+hello.suru::price::bulk` already reads as a selector, but a test name is rejected with
+`saved tests are not supported yet`.
 
 **Mocking a [constant](bindings.md#constants)** is not supported. `#mock` on one is rejected
 like an assignment: `'x' is a constant and cannot be assigned`. Constants are a program's

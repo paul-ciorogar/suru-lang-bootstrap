@@ -84,6 +84,7 @@ public sealed class TestCommand(TestSelector selector, Dump dump, TestOptions ti
             Console.Write(run.Output);
             foreach (var error in run.Errors)
                 Console.Error.WriteLine($"error: {error}");
+            ReportSave(run, sourcePath);
             return 1;
         }
 
@@ -113,7 +114,23 @@ public sealed class TestCommand(TestSelector selector, Dump dump, TestOptions ti
         else if (run.ExitCode != 0)
             Console.Error.WriteLine($"error: the program exited with {run.ExitCode}");
 
+        ReportSave(run, sourcePath);
         return run.Success ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Said on every path, a failed run's included: a save happens before the build, so a run
+    /// that went wrong afterwards has still written the spec.
+    /// </summary>
+    private static void ReportSave(TestResult run, string sourcePath)
+    {
+        var spec = Path.GetFileName(SpecSave.PathFor(sourcePath));
+        foreach (var test in run.Saved.GroupBy(block => block.Directive.Test))
+            Console.Error.WriteLine(
+                $"saved '{test.Key}' of {string.Join(", ", test.Select(block => block.Function))} to {spec}");
+
+        foreach (var unsaved in run.Unsaved)
+            Console.Error.WriteLine($"warning: {unsaved}");
     }
 }
 

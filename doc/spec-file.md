@@ -9,9 +9,8 @@ You will still read this file, even though you never write it by hand: it is com
 the source and shows up in review. That is why its layout is pinned down exactly, so a change
 to one saved value is a change to one line.
 
-> **Status.** `SpecFile` reads and writes this format and `SpecMatch` places a test on the code
-> (D.3), but no run calls either yet, so no `.spec` is read or saved. `#save`/`#load`/`#spec`
-> parse and are checked, but no run saves or loads yet.
+> **Status.** A run with a `#save` writes this file (D.3). `SpecMatch` places a saved test on
+> the code, but no run loads or runs a saved test yet, so `#load` does nothing.
 
 ## An example
 

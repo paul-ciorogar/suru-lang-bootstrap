@@ -1,0 +1,45 @@
+// '#save' writes a function's working copy to main.spec before the build, whatever the run then
+// does: a failing assert, a stop and a run killed at its deadline all save. Each case is its own
+// function under test, and every '#save' is still a '#save' here, so a '#spec' in a run's copy
+// is one the run wrote.
+
+// A failing assert still saves, and so does the block of the callee it passes through.
+fn price(qty i64) i64 {
+  #save bulk
+  #mock qty: 0xa
+  #mock unitCost(): 5
+  let total i64: qty * unitCost()
+  #assert(total, 60):
+  #mock tax() pass
+  return total + tax(total)
+}
+
+fn tax(t i64) i64 {
+  #save price::bulk
+  let rate i64: 1
+  #mock rate: 2
+  #assert(t * rate, 100):
+  return t * rate
+}
+
+fn unitCost() i64 {
+  return 7
+}
+
+// The run stops at the 'if', since nothing mocks 'n': the test is still saved as written.
+fn stopped(n i64) i64 {
+  #save unmocked
+  #mock unitCost(): 1
+  if n > unitCost() {
+    return 1
+  }
+  return 0
+}
+
+// Killed at its deadline: the spec is written, and the source, never written, keeps its '#save'.
+fn spin() void {
+  #save forever
+  let x i64: 1
+  #assert(x, 1):
+  while true { }
+}

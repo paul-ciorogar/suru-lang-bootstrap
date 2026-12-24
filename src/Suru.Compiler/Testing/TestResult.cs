@@ -60,6 +60,34 @@ public sealed class TestResult
 
     public int ExitCode { get; private init; }
 
+    /// <summary>
+    /// The blocks the run wrote to the spec. Not part of <see cref="Success"/>: a save happens
+    /// before the build, whatever the run then does, so a failed run may well have saved.
+    /// </summary>
+    public IReadOnlyList<SavedBlock> Saved { get; private init; } = [];
+
+    /// <summary>One sentence per callee <c>#save</c> the run could not honour.</summary>
+    public IReadOnlyList<string> Unsaved { get; private init; } = [];
+
+    /// <summary>This result, carrying what the save before it wrote.</summary>
+    internal TestResult WithSave(SaveResult save) =>
+        new()
+        {
+            Errors = Errors,
+            Failures = Failures,
+            Passed = Passed,
+            Failed = Failed,
+            Views = Views,
+            Undefined = Undefined,
+            Crashed = Crashed,
+            Unreported = Unreported,
+            Stop = Stop,
+            Output = Output,
+            ExitCode = ExitCode,
+            Saved = save.Saved,
+            Unsaved = save.Unsaved,
+        };
+
     public static TestResult Fail(IReadOnlyList<string> errors) => new() { Errors = errors };
 
     public static TestResult Fail(string error) => Fail([error]);
